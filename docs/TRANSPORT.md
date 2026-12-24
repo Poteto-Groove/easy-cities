@@ -6,7 +6,7 @@
 
 ## 現行の3D版
 
-基準は [都市成長の再設計 PR #1](https://github.com/Poteto-Groove/easy-cities/pull/1) の `2fd0104` に、細街路を追加した [PR #4](https://github.com/Poteto-Groove/easy-cities/pull/4)（統合 `9e04582`）を加えた版。金額はゲーム内の値。
+基準は `dev/easy-cities-3d` の `9e04582`。金額はゲーム内の値。
 
 | 対象 | 現在の挙動 | 確認先 |
 | --- | --- | --- |
