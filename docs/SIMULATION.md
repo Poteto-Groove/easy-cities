@@ -1,6 +1,6 @@
 # 都市の成長と経営
 
-対象は [PR #1](https://github.com/Poteto-Groove/easy-cities/pull/1) の3D版（`2fd0104`、保存キー `easy-cities-3d-v2`）に、求人不足時の住宅停止（`777ba9e`）と [PR #4](https://github.com/Poteto-Groove/easy-cities/pull/4) の細街路を加えたもの。以降の数値はこの版の実装値。2D版の仕様や旧試作の数値とは異なる。
+対象は `dev/easy-cities-3d` の `9e04582`（保存キー `easy-cities-3d-v2`）。以降の数値はこの版の実装値。2D版の仕様や旧試作の数値とは異なる。
 
 ## 最初の1か月を読む
 
