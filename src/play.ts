@@ -12,12 +12,15 @@ const state = () => city.engine.state;
 world.reset(city.engine);
 const fmt = (n: number) => Math.round(n).toLocaleString("ja-JP");
 const signed = (n: number) => (n >= 0 ? "+" : "−") + fmt(Math.abs(n));
-const names = ["道路", "住宅", "商業", "工業", "公共施設", "公園", "名所", "撤去"];
-const types = [-1, 1, 11, 21, -2, -3, -50, 0];
+const names = ["道路", "住宅", "商業", "工業", "公共施設", "公園", "名所", "撤去", "業務"];
+const types = [-1, 1, 11, 21, -2, -3, -50, 0, 31];
+// 業務は商業の隣に置き、既存のショートカット 1〜8 を維持する。
+const toolOrder = [0, 1, 2, 8, 3, 4, 5, 6, 7];
 const facilities: Record<number, [string, string]> = {
   [-1]: ["道路", "road"],
   1: ["住宅区", "residential"],
   11: ["商業区", "commercial"],
+  31: ["業務区", "office"],
   21: ["工業区", "industrial"],
   0: ["撤去", "demolish"],
   [-2]: ["駅", "station"],
@@ -50,8 +53,8 @@ ${icon("smile")}<span>快適度<strong id="comfort"></strong></span></button>
 <footer>
 <div id="time" class="panel"><button id="day" title="昼夜の切替"></button><strong id="date"></strong>
 <div id="speeds">${[0, 1, 2, 4].map((v, i) => `<button data-speed="${v}" title="${v ? v + "倍速" : "一時停止"}">${i ? "▶".repeat(i) : "Ⅱ"}</button>`).join("")}</div></div>
-<nav class="panel">${names.map((name, i) => `<button data-tool="${i}" title="${i + 1}　${name}">${art(i)}${name}</button>`).join("")}</nav>
-<div id="demand" class="panel"><strong>都市の需要</strong><div>${["住", "商", "工"].map((a, i) => `<label>${a}<i><em id="bar${i}"></em></i></label>`).join("")}</div></div>
+<nav class="panel">${toolOrder.map((i) => `<button data-tool="${i}" title="${i + 1}　${names[i]}">${art(i)}${names[i]}</button>`).join("")}</nav>
+<div id="demand" class="panel"><strong>都市の需要</strong><div>${["住宅", "商業", "業務", "工業"].map((a, i) => `<label>${a}<i><em id="bar${i}"></em></i></label>`).join("")}</div></div>
 </footer>
 <section id="palette" class="panel" hidden></section>
 <dialog id="modal"><div id="content"></div>${btn("close", "閉じる")}</dialog>`;
@@ -88,7 +91,7 @@ function hud() {
   document
     .querySelectorAll<HTMLElement>("[data-speed]")
     .forEach((b) => b.classList.toggle("on", Number(b.dataset.speed) === (s.paused ? 0 : speed)));
-  [s.residentialDemand, s.commercialDemand, s.industrialDemand].forEach(
+  [s.residentialDemand, s.commercialDemand, city.engine.officeDemand, s.industrialDemand].forEach(
     (v, i) => (el("bar" + i).style.width = v + "%"),
   );
 }
@@ -97,6 +100,7 @@ function modal(title: string, body: string) {
   if (!dialog.open) dialog.showModal();
 }
 function stats() {
+  const { workers, jobs, commercial, industrial, office } = city.engine.employment;
   const s = state(),
     r = s.lastReport,
     h = city.history;
@@ -108,6 +112,8 @@ function stats() {
     "都市統計・財政",
     `<strong>人口推移　${fmt(s.population)}人</strong>　直近${h.length}か月
  <svg class="chart" viewBox="0 0 320 72"><polygon fill="#d3f5ed" points="0,72 ${pts} ${h.length > 1 ? 320 : 0},72"/><polyline fill="none" stroke="#009e87" stroke-width="2" points="${pts}"/></svg>
+ <strong>働き手 ${fmt(workers)}人　求人 ${fmt(jobs)}人分</strong>
+ <small>商業 ${fmt(commercial)}人分 ／ 業務 ${fmt(office)}人分 ／ 工業 ${fmt(industrial)}人分</small>
  <p>税収 ¥${fmt(r.revenue)}　維持費 ¥${fmt(r.maintenance)}　被害 ¥${fmt(r.disaster)}<br>月間収支　${signed(r.net)} 円</p>
  <label>税率 <output id="taxVal">${city.tax}%</output><input type="range" id="tax" min="5" max="20" value="${city.tax}"></label>
  <label>公共予算 <output id="budgetVal">${city.budget}%</output><input type="range" id="budget" min="50" max="150" step="5" value="${city.budget}"></label>
@@ -151,10 +157,10 @@ el("help").onclick = () =>
     "街づくりガイド",
     `
 <h3>1　道路を延ばす</h3>道路を選び、既存の道路からドラッグします。川を横切ると橋になります。
-<h3>2　街区をつくる</h3>需要の高い住宅・商業・工業を道路沿いにドラッグして指定します。建物は自動で成長します。工場の公害に注意しましょう。
+<h3>2　街区をつくる</h3>道路や建物の周囲に住宅が自然に建ちます。求人が働き手の約8割を下回ると住宅の新築と高層化は止まり、働き口を増やすと再開します。住宅の手動指定もできます。商業・業務・工業はドラッグで区域を指定すると自動で成長します。働き手が余ったら、求人の多い業務区を試しましょう。
 <h3>3　暮らしを支える</h3>公共施設から発電所と浄水場を設置。道路沿いの駅を道路でつなぐとバスが走ります。火災には消防署、病気には病院が役立ちます。
 <h3>4　黒字を維持する</h3>上の資金欄から税率と予算を調整します。資金がマイナスになると破産です。人口15,000人で空港が解放されます。
-<hr>左ドラッグで移動・建設、右ドラッグで回転、ホイールでズーム。建設中は中ドラッグで移動。Esc で解除、Space で一時停止。1〜8 でツール選択。`,
+<hr>左ドラッグで移動・建設、右ドラッグで回転、ホイールでズーム。建設中は中ドラッグで移動。Esc で解除、Space で一時停止。1〜8 で従来のツール、9 で業務区を選択。`,
   );
 const save = () =>
   toast(
@@ -173,7 +179,7 @@ function menu() {
   modal(
     state().gameOver ? "破産しました" : "都市メニュー",
     `
- <p>このブラウザに自動保存します。新しい都市を開始すると現在の保存データを上書きします。</p>
+ <p>このブラウザに自動保存します。新しい都市を開始すると現行版の保存データを上書きします。旧3D版の都市は別枠に残ります。</p>
  <button id="save">今すぐ保存</button> <button id="load">保存から再開</button>
  <h3>新しい都市</h3><select id="size"><option value="small">小 64 × 64</option><option value="medium" selected>中 128 × 128</option><option value="large">大 256 × 256</option></select>
  <p><button id="starter">初期都市から</button> <button id="empty">更地から</button></p>
@@ -327,14 +333,17 @@ function build(a: Cell, b: Cell, t: number) {
             ? "commercial"
             : t === 21
               ? "industrial"
-              : t <= -50
-                ? "landmark"
-                : "infrastructure";
+              : t === 31
+                ? "office"
+                : t <= -50
+                  ? "landmark"
+                  : "infrastructure";
   if (s.buildMode === "infrastructure") s.selectedInfrastructure = key;
   if (s.buildMode === "landmark") s.selectedLandmark = key.slice(9);
   let count = 0;
   for (const p of points(a, b)) if (valid(p, t) && city.engine.build(p.x, p.z)) count++;
   if (count) {
+    city.engine.calculatePopulation();
     city.engine.updateInfrastructure();
     world.rebuild(city.engine);
     hud();
@@ -427,7 +436,7 @@ window.onkeydown = (e) => {
     e.preventDefault();
     setSpeed(state().paused ? speed : 0);
   }
-  if (/^[1-8]$/.test(e.key)) select(Number(e.key) - 1);
+  if (/^[1-9]$/.test(e.key)) select(Number(e.key) - 1);
 };
 window.onresize = () => world.resize();
 window.addEventListener("pagehide", () => city.save());

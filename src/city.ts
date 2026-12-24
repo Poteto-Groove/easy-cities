@@ -8,7 +8,8 @@ import {
 import { GameEngine, type GameState } from "./engine";
 import { deserializeState, serializeState } from "./storage";
 
-const SAVE_KEY = "easy-cities-3d-v1";
+// v1 は求人を含む人口履歴を持つため、読み替えず別枠で保持する。
+const SAVE_KEY = "easy-cities-3d-v2";
 export const LEVELS = [0, 1200, 5000, 15000] as const;
 type Sample = Pick<GameState, "population" | "money"> & { net: number };
 
@@ -102,8 +103,9 @@ export class City {
     for (const row of state.map) row.fill(T.EMPTY);
     if (starter) {
       seedTown(state);
-      this.engine.calculatePopulation();
       this.engine.monthlyUpdate();
+    } else {
+      this.engine.calculatePopulation();
     }
     // 引き継ぎ前の初回決算では災害を抽選しない。
     state.settings.disastersEnabled = true;

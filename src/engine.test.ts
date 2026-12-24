@@ -153,7 +153,7 @@ describe("GameEngine.build()", () => {
 });
 
 describe("GameEngine.grow() 決定論", () => {
-  test("シード固定・道路設置後に grow() を50回呼ぶと population が固定値になる", () => {
+  test("道路からの自動開発では住宅だけが生まれる", () => {
     const rng = mulberry32(12345);
     const engine = new GameEngine(makeSettings(), rng);
     engine.state.buildMode = "road";
@@ -166,15 +166,17 @@ describe("GameEngine.grow() 決定論", () => {
     }
 
     const population = engine.calculatePopulation();
-    // 現状値をそのままスナップショットとして固定（値自体の正しさは問わない）。
-    // Step4リバランスにより 30 → 20 に変化: 新規建設/波及建設のたびに常に
-    // RESIDENTIAL_L1 を配置していた旧実装を、需要に応じた重み付き抽選
-    // （spawnZoneTile()）で住宅/商業/工業のいずれかを配置するように変更したため、
-    // rng() の消費順序も変わった。実測では最終的に RESIDENTIAL_L1×1(人口10) +
-    // COMMERCIAL_L1×2(人口5×2=10) が配置され、population=20 になる
-    // （新規需要は起点状態で全ゾーン75均等＝bootstrapDemand、以後は雇用バランスモデルで
-    // 各ゾーン需要50均衡のため、抽選で住宅だけでなく商業も自然発生するようになった）。
-    expect(population).toBe(20);
+    const zones = engine.state.map.flat().filter((tile) => tile > 0);
+    expect(zones.length).toBeGreaterThan(0);
+    expect(zones.every((tile) => tile <= TileType.RESIDENTIAL_L4)).toBe(true);
+    expect(population).toBe(30);
+  });
+
+  test("商業・工業の求人は住民数に含めない", () => {
+    const engine = new GameEngine(makeSettings());
+    engine.state.map[0].splice(0, 3, TileType.RESIDENTIAL_L2, TileType.COMMERCIAL_L3, TileType.INDUSTRIAL_L4);
+    engine.monthlyUpdate();
+    expect(engine.state.population).toBe(50);
   });
 });
 
@@ -291,8 +293,8 @@ describe("GameEngine.monthlyUpdate()", () => {
 
 describe("Step4: calculateDemands() 雇用バランスモデル", () => {
   // calculateDemands() はprivateなため monthlyUpdate() 経由（サンドボックス・disastersEnabled:false
-  // で他の月次処理からの副作用を避ける）で検証する。POPULATION_TABLE を
-  // 「住宅=居住人口／商業・工業=雇用数」として読み、jobs=comPop+indPop、
+  // で他の月次処理からの副作用を避ける）で検証する。住宅のみを人口とし、
+  // 求人は商業・業務・工業の合計とする。
   // workers=employmentRate(0.5)×resPop の需給比から需要を算出する（マップ面積に依存しない）。
 
   test("住宅も雇用も0（起点状態）では全ゾーン需要が bootstrapDemand(75) になる", () => {
