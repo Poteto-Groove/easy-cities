@@ -240,7 +240,7 @@ nav button:hover svg {
 }
 i {
   display: block;
-  width: 36px;
+  width: 30px;
   background: #dce6e9;
   height: 7px;
   border-radius: 4px;
@@ -255,6 +255,9 @@ em {
   background: #469ad9;
 }
 #bar2 {
+  background: #395dc3;
+}
+#bar3 {
   background: #ffb32d;
 }
 #notice,
@@ -343,7 +346,7 @@ input {
 hr {
   border: 1px solid #dfebee;
 }
-@media (max-width: 960px) {
+@media (max-width: 1080px) {
   header,
   footer {
     left: 8px;
@@ -390,7 +393,7 @@ hr {
     right: 8px;
   }
 }
-@media (max-width: 790px) {
+@media (max-width: 880px) {
   nav {
     bottom: 0;
     width: max-content;
@@ -398,7 +401,7 @@ hr {
     overflow: auto;
   }
   nav button {
-    min-width: 43px;
+    min-width: 37px;
     font-size: 10px;
     flex: 1;
   }

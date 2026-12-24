@@ -1,10 +1,73 @@
-import { describe, expect, test } from "vite-plus/test";
+import { describe, expect, test, vi } from "vite-plus/test";
 import { City } from "./city";
 import { Traffic } from "./traffic";
 import { river } from "./world";
-import { TileType as T } from "./constants";
+import { TAX_REVENUE, TileType as T } from "./constants";
 
 describe("Easy Cities 3D", () => {
+  test("業務区は無料で指定でき、4段階で求人と税収が増える", () => {
+    const { engine } = new City(false, "small");
+    const s = engine.state;
+    const opening = s.money;
+    s.buildMode = "office";
+    expect(engine.build(3, 3)).toBe(true);
+    expect(s.money).toBe(opening);
+    engine.canDevelop = () => false;
+    engine.setGrowthRate(10000);
+    for (const [i, jobs] of [20, 80, 250, 600].entries()) {
+      engine.calculatePopulation();
+      expect(s.map[3][3]).toBe(T.OFFICE_L1 + i);
+      expect(engine.employment.office).toBe(jobs);
+      expect(engine.employment.jobs).toBe(jobs);
+      expect(s.population).toBe(0);
+      expect(TAX_REVENUE[T.OFFICE_L1 + i]).toBe(TAX_REVENUE[T.COMMERCIAL_L1 + i]);
+      engine.grow();
+    }
+    expect(s.map[3][3]).toBe(T.OFFICE_L4);
+    s.buildMode = "demolish";
+    expect(engine.build(3, 3)).toBe(true);
+    engine.calculatePopulation();
+    expect(engine.employment.jobs).toBe(0);
+  });
+
+  test("旧都市を読まずに開始し、新版の業務区だけを別枠で保存・復元する", () => {
+    const slots = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => slots.get(key) ?? null,
+      setItem: (key: string, data: string) => slots.set(key, data),
+    });
+    try {
+      const old = new City(true, "small");
+      expect(old.save()).toBe(true);
+      const saved = slots.get("easy-cities-3d-v2");
+      if (!saved) throw new Error("保存データがありません");
+      slots.clear();
+      slots.set("easy-cities-3d-v1", saved);
+      expect(City.load()).toBeNull();
+      const city = new City(false, "small");
+      city.engine.state.buildMode = "office";
+      city.engine.build(2, 2);
+      expect(city.save()).toBe(true);
+      const loaded = City.load();
+      expect(loaded?.engine.state.buildMode).toBe("office");
+      expect(loaded?.engine.state.map[2][2]).toBe(T.OFFICE_L1);
+      expect(loaded?.engine.employment.jobs).toBe(20);
+      expect(loaded?.engine.state.population).toBe(0);
+      expect(slots.get("easy-cities-3d-v1")).toBe(saved);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  test("初期都市の住民・働き手・求人を区別し、駅と病院は利用可能", () => {
+    const city = new City();
+    expect(city.engine.state.population).toBe(1500);
+    expect(city.engine.employment).toMatchObject({
+      workers: 750, jobs: 610, commercial: 460, industrial: 150,
+    });
+    expect(city.unlocked(T.STATION)).toBe(true);
+    expect(city.unlocked(T.HOSPITAL)).toBe(true);
+  });
   test("標準政策は減点なし、増税と予算削減の減点は月ごとに再計算する", () => {
     const city = new City(true, "small");
     expect(city.comfortPenalty).toBe(0);

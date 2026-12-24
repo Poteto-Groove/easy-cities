@@ -74,6 +74,31 @@ export function building(
     return;
   }
 
+  if (type >= T.OFFICE_L1 && type <= T.OFFICE_L4) {
+    const level = type - T.OFFICE_L1;
+    const floors = [2, 4, 7, 11][level];
+    const h = floors * 0.215 + variant * 0.025;
+    const blue = ["#357bb9", "#437fc0", "#286fa8", "#268dc0"][variant];
+    // 段差のあるガラス棟。窓の帯だけを夜間に点灯する。
+    const wing = (u: number, w: number, top: number, color: string) => {
+      b(u, top / 2, -0.04, w, top, 0.58, color);
+      b(u, top, -0.04, w + 0.01, 0.038, 0.6, white);
+      b(u, top / 2, -0.04, 0.035, top, 0.604, "#cce6ed");
+    };
+    wing(-0.14, 0.4, h, blue);
+    wing(0.21, 0.3, h * 0.71, "#54b1d9");
+    b(0, 0.125, -0.04, 0.77, 0.18, 0.67, dark);
+    b(0, 0.217, -0.01, 0.81, 0.033, 0.77, white);
+    for (let i = 1; i < floors; i += 2) {
+      const y = i * 0.215 + 0.1;
+      const wide = y + 0.04 < h * 0.71;
+      b(wide ? 0.01 : -0.14, y, -0.04, wide ? 0.708 : 0.408, 0.065, 0.592, aqua);
+    }
+    b(-0.15, h + 0.064, -0.1, 0.23, 0.09, 0.25, slate);
+    if (level === 3) b(-0.15, h + 0.256, -0.1, 0.024, 0.3, 0.024, white);
+    return;
+  }
+
   if (type === T.COMMERCIAL_L1 || type === T.COMMERCIAL_L2) {
     const h = type === T.COMMERCIAL_L1 ? 0.32 : 0.63;
     b(0, h / 2, -0.07, 0.77, h, 0.63, white);

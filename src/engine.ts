@@ -3,6 +3,8 @@ import {
   MAP_SIZES,
   TileType,
   POPULATION_TABLE,
+  JOB_CAPACITY,
+  isZone,
   TAX_REVENUE,
   MAINTENANCE_COSTS,
   BUILD_COSTS,
@@ -78,6 +80,9 @@ export interface GameState {
 }
 
 export class GameEngine {
+  // 地図から再集計できる値。セーブデータに重複して持たせない。
+  employment = { workers: 0, jobs: 0, commercial: 0, industrial: 0, office: 0 };
+  officeDemand = DEMAND_MODEL.bootstrapDemand;
   canDevelop?: (x: number, y: number) => boolean;
   private _state: GameState;
   // Step4リバランス: 初期値を GROWTH_BALANCE.baseRate から取る（値自体は旧 0.02 のまま不変）。
@@ -111,6 +116,7 @@ export class GameEngine {
   set state(value: GameState) {
     this._state = value;
     this.invalidateCaches();
+    this.calculatePopulation();
   }
 
   // state 差し替え時に再構築が必要なキャッシュを無効化する
@@ -264,6 +270,9 @@ export class GameEngine {
         break;
       case "industrial":
         tileType = TileType.INDUSTRIAL_L1;
+        break;
+      case "office":
+        tileType = TileType.OFFICE_L1;
         break;
       case "infrastructure":
         // 選択されたインフラストラクチャータイプに応じて設置
@@ -464,20 +473,6 @@ export class GameEngine {
     return Math.min(growthMultMax, Math.max(growthMultMin, mult));
   }
 
-  // 新規建設・波及建設が成功した際に配置するゾーン種別を、各需要を重みとした抽選で決める。
-  // Step4リバランス: 旧実装は常にRESIDENTIAL_L1を配置していたため、商業・工業は
-  // 既存ゾーンからの高層化でしか増えなかった。ここで需要に応じた自然発生を可能にする。
-  // rng()を1回だけ消費する。
-  private spawnZoneTile(): TileType {
-    const wR = DEMAND_MODEL.spawnResidentialWeight * this.state.residentialDemand + 1;
-    const wC = this.state.commercialDemand;
-    const wI = this.state.industrialDemand;
-    const roll = this.rng() * (wR + wC + wI);
-    if (roll < wR) return TileType.RESIDENTIAL_L1;
-    if (roll < wR + wC) return TileType.COMMERCIAL_L1;
-    return TileType.INDUSTRIAL_L1;
-  }
-
   // 成長処理
   grow(): void {
     if (this.state.paused || this.state.gameSpeed === 0) return;
@@ -490,18 +485,19 @@ export class GameEngine {
 
     const biasMap = this.ensureBiasMap();
     const boostMap = this.ensureBoostMap();
+    const demandBonus = this.demandMult(this.state.residentialDemand);
 
     for (let iter = 0; iter < iterations; iter++) {
       if (this.state.gameSpeed < 1 && this.rng() > probability) continue;
 
       for (let y = 0; y < this.gridSize; y++) {
         for (let x = 0; x < this.gridSize; x++) {
-          // EMPTY かつ道路・建物(1-24)のいずれにも隣接していないタイルは、新規建設・波及建設の
+          // EMPTY かつ道路・用途地区のいずれにも隣接していないタイルは、新規建設・波及建設の
           // hasAdjacent 判定が必ず false になり、高層化も EMPTY では発火しないため、
           // 以降の全分岐が不成立。this.rng() を一切消費せずスキップ可能（消費回数は不変）。
           if (
             this.state.map[y][x] === TileType.EMPTY &&
-            !this.hasAdjacent(x, y, (t) => t === TileType.ROAD || (t >= 1 && t <= 24))
+            !this.hasAdjacent(x, y, (t) => t === TileType.ROAD || isZone(t))
           ) {
             continue;
           }
@@ -523,15 +519,9 @@ export class GameEngine {
             localPenalty *= this.demandMult(this.state.commercialDemand);
           } else if (tile >= TileType.INDUSTRIAL_L1 && tile <= TileType.INDUSTRIAL_L4) {
             localPenalty *= this.demandMult(this.state.industrialDemand);
+          } else if (tile >= TileType.OFFICE_L1 && tile <= TileType.OFFICE_L4) {
+            localPenalty *= this.demandMult(this.officeDemand);
           }
-
-          // 新規建設・波及建設は全ゾーン需要の平均を参照した demandBonus を共有する
-          const avgDemand =
-            (this.state.residentialDemand +
-              this.state.commercialDemand +
-              this.state.industrialDemand) /
-            3;
-          const demandBonus = this.demandMult(avgDemand);
 
           // 新規建設（道路隣接）
           if (
@@ -539,20 +529,20 @@ export class GameEngine {
             this.hasAdjacent(x, y, (t) => t === TileType.ROAD)
           ) {
             if (this.rng() < this.growthRate * bias * localPenalty * demandBonus) {
-              this.state.map[y][x] = this.spawnZoneTile();
+              this.state.map[y][x] = TileType.RESIDENTIAL_L1;
             }
           }
 
           // 波及建設（spilloverFactor倍）- 他の建物に隣接していても成長
           if (
             this.state.map[y][x] === TileType.EMPTY &&
-            this.hasAdjacent(x, y, (t) => t >= 1 && t <= 24)
+            this.hasAdjacent(x, y, isZone)
           ) {
             if (
               this.rng() <
               this.growthRate * GROWTH_BALANCE.spilloverFactor * bias * localPenalty * demandBonus
             ) {
-              this.state.map[y][x] = this.spawnZoneTile();
+              this.state.map[y][x] = TileType.RESIDENTIAL_L1;
             }
           }
 
@@ -585,10 +575,10 @@ export class GameEngine {
             }
           }
 
-          // 工業地の高層化
+          // 工業・業務は指定済みの地区だけが高層化する。
           if (
-            this.state.map[y][x] >= TileType.INDUSTRIAL_L1 &&
-            this.state.map[y][x] < TileType.INDUSTRIAL_L4
+            (tile >= TileType.INDUSTRIAL_L1 && tile < TileType.INDUSTRIAL_L4) ||
+            (tile >= TileType.OFFICE_L1 && tile < TileType.OFFICE_L4)
           ) {
             if (this.rng() < this.growthRate * GROWTH_BALANCE.upgradeFactor * bias * localPenalty) {
               this.state.map[y][x]++;
@@ -656,14 +646,16 @@ export class GameEngine {
     // 災害処理
     this.updateDisasters();
 
+    // 当月の建設や災害を反映した人口で公共施設の必要数を決める。
+    this.calculatePopulation();
+
     // インフラ効果計算（詳細パラメータ更新）
     this.updateInfrastructureEffects();
 
     // インフラ不足ペナルティ計算
     this.calculatePenalties();
 
-    // 人口と快適度を計算
-    this.calculatePopulation();
+    // 快適度を計算
     this.calculateComfort();
 
     let revenue = 0;
@@ -821,8 +813,6 @@ export class GameEngine {
       internationalTarget,
     );
 
-    // 需要計算
-    this.calculateDemands();
   }
 
   // 人口に対する必要棟数（INFRASTRUCTURE_REQUIREMENTS より）
@@ -880,21 +870,12 @@ export class GameEngine {
     this.state.waterSupplyRate = totalBuildings > 0 ? (waterSupplied / totalBuildings) * 100 : 0;
   }
 
-  // 需要計算
-  // Step4リバランス: マップ全タイル数に対する占有率をベースにしていた旧モデル（マップサイズに
-  // 依存し、大マップほど需要が下がりにくい/上がりにくいバグを持っていた）を廃止し、
-  // POPULATION_TABLE を「住宅=居住人口／商業・工業=雇用数」として読む雇用バランスモデルに
-  // 全面置換した（マップ面積に一切依存しない）。
-  // - jobs = 商業+工業の人口合計（求人数とみなす）
-  // - workers = 住宅人口 × employmentRate（働き手の数）
-  // - residentialDemand は「雇用に対して住宅が足りているか」（jobs/workers 比）
-  // - businessDemand は「住宅（働き手）に対して商業+工業が足りているか」（workers/jobs 比）
-  // - commercialDemand/industrialDemand は businessDemand を商業/工業の現シェアで配分し直す
-  //   （どちらかに偏っていれば、少ない方の需要が相対的に高くなる）
-  private calculateDemands(): void {
+  // 人口と求人を一度の走査で集計し、共通の値から需要も更新する。
+  calculatePopulation(): number {
     let resPop = 0;
     let comPop = 0;
     let indPop = 0;
+    let office = 0;
 
     for (let y = 0; y < this.gridSize; y++) {
       for (let x = 0; x < this.gridSize; x++) {
@@ -902,22 +883,33 @@ export class GameEngine {
         if (tile >= TileType.RESIDENTIAL_L1 && tile <= TileType.RESIDENTIAL_L4) {
           resPop += POPULATION_TABLE[tile] || 0;
         } else if (tile >= TileType.COMMERCIAL_L1 && tile <= TileType.COMMERCIAL_L4) {
-          comPop += POPULATION_TABLE[tile] || 0;
+          comPop += JOB_CAPACITY[tile] || 0;
         } else if (tile >= TileType.INDUSTRIAL_L1 && tile <= TileType.INDUSTRIAL_L4) {
-          indPop += POPULATION_TABLE[tile] || 0;
+          indPop += JOB_CAPACITY[tile] || 0;
+        } else if (tile >= TileType.OFFICE_L1 && tile <= TileType.OFFICE_L4) {
+          office += JOB_CAPACITY[tile] || 0;
         }
       }
     }
 
-    const { employmentRate, neutralDemand, bootstrapDemand } = DEMAND_MODEL;
-    const jobs = comPop + indPop;
-    const workers = employmentRate * resPop;
+    this.state.population = resPop;
+    const jobs = comPop + indPop + office;
+    const workers = DEMAND_MODEL.employmentRate * resPop;
+    this.employment = { workers, jobs, commercial: comPop, industrial: indPop, office };
+    this.calculateDemands();
+    return resPop;
+  }
+
+  private calculateDemands(): void {
+    const { neutralDemand, bootstrapDemand } = DEMAND_MODEL;
+    const { workers, jobs, commercial, industrial } = this.employment;
 
     // 住宅も雇用も0の起点状態: 何を建ててもよい高需要（bootstrapDemand）を全ゾーンに与える
-    if (resPop === 0 && jobs === 0) {
+    if (workers === 0 && jobs === 0) {
       this.state.residentialDemand = bootstrapDemand;
       this.state.commercialDemand = bootstrapDemand;
       this.state.industrialDemand = bootstrapDemand;
+      this.officeDemand = bootstrapDemand;
       return;
     }
 
@@ -925,8 +917,11 @@ export class GameEngine {
 
     const residentialDemand = clamp(Math.round((neutralDemand * jobs) / Math.max(1, workers)));
     const businessDemand = clamp(Math.round((neutralDemand * workers) / Math.max(1, jobs)));
-    const comShare = jobs > 0 ? comPop / jobs : 0.5;
-    const indShare = jobs > 0 ? indPop / jobs : 0.5;
+    // 業務は市全体の求人不足に連動。商工の偏り補正には業務を混ぜない。
+    this.officeDemand = businessDemand;
+    const sectors = commercial + industrial;
+    const comShare = sectors > 0 ? commercial / sectors : 0.5;
+    const indShare = sectors > 0 ? industrial / sectors : 0.5;
     const commercialDemand = clamp(Math.round(businessDemand * 2 * (1 - comShare)));
     const industrialDemand = clamp(Math.round(businessDemand * 2 * (1 - indShare)));
 
@@ -1120,19 +1115,6 @@ export class GameEngine {
     this.state.revenuePenalty = revenuePenalty;
   }
 
-  // 人口計算
-  calculatePopulation(): number {
-    let total = 0;
-    for (let y = 0; y < this.gridSize; y++) {
-      for (let x = 0; x < this.gridSize; x++) {
-        const tile = this.state.map[y][x];
-        total += POPULATION_TABLE[tile] || 0;
-      }
-    }
-    this.state.population = total;
-    return total;
-  }
-
   // 快適度計算
   // 快適度を純粋関数として算出する（唯一の算出元）。
   // monthlyUpdate 内で pollution/slum 計算の後に呼ばれ、緑地/交通/密度/資金/サービスの
@@ -1162,7 +1144,7 @@ export class GameEngine {
     for (let y = 0; y < this.gridSize; y++) {
       for (let x = 0; x < this.gridSize; x++) {
         const tile = this.state.map[y][x];
-        if (tile >= 1 && tile <= 24) {
+        if (isZone(tile)) {
           zoneTiles++;
           const idx = y * this.gridSize + x;
           if (parkCovered[idx]) parkCoveredZones++;
@@ -1547,17 +1529,18 @@ export class GameEngine {
     this.state.fireMap = newFireMap;
   }
 
-  // ゾーンタイルを1段階降格する。各ゾーンのL1（住宅1/商業11/工業21）は EMPTY にする
+  // ゾーンタイルを1段階降格する。各ゾーンのL1は EMPTY にする
   // （街から人が逃げる）。病気の蔓延・（必要に応じ）他の永続被害で使う共通ロジック。
   private downgradeZoneTile(x: number, y: number): void {
     const tile = this.state.map[y][x];
     if (
       tile === TileType.RESIDENTIAL_L1 ||
       tile === TileType.COMMERCIAL_L1 ||
-      tile === TileType.INDUSTRIAL_L1
+      tile === TileType.INDUSTRIAL_L1 ||
+      tile === TileType.OFFICE_L1
     ) {
       this.state.map[y][x] = TileType.EMPTY;
-    } else if (tile >= 1 && tile <= 24) {
+    } else if (isZone(tile)) {
       this.state.map[y][x] = tile - 1;
     }
   }
@@ -1569,9 +1552,9 @@ export class GameEngine {
 
     for (let y = 0; y < this.gridSize; y += sampleRate) {
       for (let x = 0; x < this.gridSize; x += sampleRate) {
-        // Step6: 病気の発生はゾーンタイル(1-24)に限定（インフラは病気にならない）。
+        // 病気の発生は用途地区に限定する。
         const tile = this.state.map[y][x];
-        if (tile < 1 || tile > 24) continue;
+        if (!isZone(tile)) continue;
 
         const density = this.getLocalDensity(x, y);
         // gameSpeed 乗算は Step2 で削除済み（固定タイムステップで月次頻度が既に速度比例のため）。
@@ -1596,8 +1579,7 @@ export class GameEngine {
               const ny = y + dy;
               if (nx >= 0 && ny >= 0 && nx < this.gridSize && ny < this.gridSize) {
                 const t = this.state.map[ny][nx];
-                // 波及もゾーンタイル(1-24)に限定
-                if (t >= 1 && t <= 24 && this.rng() < db.spreadChance) {
+                if (isZone(t) && this.rng() < db.spreadChance) {
                   newDiseaseMap[ny][nx] = Math.min(10, newDiseaseMap[ny][nx] + db.spreadAmount);
                 }
               }
@@ -1650,7 +1632,7 @@ export class GameEngine {
         const nx = x + dx;
         const ny = y + dy;
         if (nx >= 0 && ny >= 0 && nx < this.gridSize && ny < this.gridSize) {
-          if (this.state.map[ny][nx] >= 1 && this.state.map[ny][nx] <= 24) {
+          if (isZone(this.state.map[ny][nx])) {
             count++;
           }
         }
