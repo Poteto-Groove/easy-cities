@@ -42,6 +42,7 @@ export enum TileType {
   SCHOOL = -7,
   POWER_PLANT = -8,
   WATER_TREATMENT = -9,
+  LOCAL_ROAD = -10, // 自動でできる細街路。ROAD は手動の幹線
   // 住宅
   RESIDENTIAL_L1 = 1,
   RESIDENTIAL_L2 = 2,
@@ -154,6 +155,11 @@ export function isZone(tile: number): boolean {
   return tile in POPULATION_TABLE || tile in JOB_CAPACITY;
 }
 
+/** 幹線と細街路は同じ道路網としてつながる。 */
+export function isRoad(tile: number): boolean {
+  return tile === TileType.ROAD || tile === TileType.LOCAL_ROAD;
+}
+
 // 建設コスト
 export const BUILD_COSTS: Record<string, number> = {
   road: 200,
@@ -180,6 +186,7 @@ export const BUILD_COSTS: Record<string, number> = {
 // タイル単位ではなく「1棟あたり月額」として以下に再チューニングした。
 export const MAINTENANCE_COSTS: Record<number, number> = {
   [TileType.ROAD]: 10,
+  [TileType.LOCAL_ROAD]: 3,
   [TileType.STATION]: 300, // 100 → 300（建物単位換算に伴い再チューニング）
   [TileType.PARK]: 20, // 5 → 20（建物単位換算に伴い再チューニング）
   [TileType.POLICE]: 800, // 300 → 800（建物単位換算に伴い再チューニング）
@@ -401,6 +408,16 @@ export const DEMAND_MODEL = {
   growthMultMin: 0.7,
   growthMultMax: 1.3,
   minHousingGrowthDemand: 40, // 住宅需要がこれ未満なら住宅の自動の新築と高層化を止める（40 = 求人が働き手の約80%）
+};
+
+// 細街路の自動生成。間隔4マスで初期都市と同じ3×3マスの街区ができる。
+export const STREET_BALANCE = {
+  monthlyLimit: 1, // 1か月に敷く本数の上限
+  spacing: 4, // 1本の長さと、並行する道路との間隔
+  reach: 8, // 幹線から離れてよいマス数
+  blockMargin: 1, // 撤去した場所の両脇で、敷かずに残すマス数
+  housingRange: 3, // 起点の周囲でこのマス数まで住宅を数える
+  minHousing: 3, // 周囲の住宅がこの軒数以上なら枝を伸ばす
 };
 
 // grow() の基礎成長率・波及/高層化の倍率を定数化（旧: engine.ts 内のマジックナンバー）。

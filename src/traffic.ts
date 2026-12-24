@@ -1,4 +1,4 @@
-import { BUILDING_SIZES, TileType } from "./constants";
+import { BUILDING_SIZES, isRoad, TileType } from "./constants";
 import type { GameEngine } from "./engine";
 import { mulberry32 } from "./rng";
 
@@ -53,7 +53,7 @@ export class Traffic {
             }
           }
         }
-        if (map[z][x] !== TileType.ROAD) continue;
+        if (!isRoad(map[z][x])) continue;
         const roads: number[] = [];
         const lots: number[] = [];
         for (const [cx, cz] of [
@@ -64,7 +64,7 @@ export class Traffic {
         ]) {
           const tile = map[cz]?.[cx];
           if (tile === undefined || tile === TileType.EMPTY) continue;
-          (tile === TileType.ROAD ? roads : lots).push(cz * n + cx);
+          (isRoad(tile) ? roads : lots).push(cz * n + cx);
         }
         neighbors[id] = roads;
         contacts[id] = lots;
