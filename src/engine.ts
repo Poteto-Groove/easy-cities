@@ -4,6 +4,7 @@ import {
   TileType,
   POPULATION_TABLE,
   JOB_CAPACITY,
+  isRoad,
   isZone,
   TAX_REVENUE,
   MAINTENANCE_COSTS,
@@ -84,6 +85,8 @@ export class GameEngine {
   employment = { workers: 0, jobs: 0, commercial: 0, industrial: 0, office: 0 };
   officeDemand = DEMAND_MODEL.bootstrapDemand;
   canDevelop?: (x: number, y: number) => boolean;
+  // 撤去した細街路のマス（y * gridSize + x）。同じ場所に自動生成しない。
+  readonly streetBlocks = new Set<number>();
   private _state: GameState;
   // Step4リバランス: 初期値を GROWTH_BALANCE.baseRate から取る（値自体は旧 0.02 のまま不変）。
   private growthRate: number = GROWTH_BALANCE.baseRate;
@@ -244,6 +247,7 @@ export class GameEngine {
         if (tileType === TileType.STATION) {
           this.boostMap = null;
         }
+        if (tileType === TileType.LOCAL_ROAD) this.streetBlocks.add(y * this.gridSize + x);
 
         // 複数マス占有建築物の場合、全体を削除
         this.clearLot(x, y);
@@ -500,7 +504,7 @@ export class GameEngine {
           // 新築を止めている間の空き地も同様にスキップする。
           if (
             this.state.map[y][x] === TileType.EMPTY &&
-            (!housingOpen || !this.hasAdjacent(x, y, (t) => t === TileType.ROAD || isZone(t)))
+            (!housingOpen || !this.hasAdjacent(x, y, (t) => t !== TileType.EMPTY && (isRoad(t) || isZone(t))))
           ) {
             continue;
           }
@@ -529,7 +533,7 @@ export class GameEngine {
           // 新規建設（道路隣接）
           if (
             this.state.map[y][x] === TileType.EMPTY &&
-            this.hasAdjacent(x, y, (t) => t === TileType.ROAD)
+            this.hasAdjacent(x, y, isRoad)
           ) {
             if (this.rng() < this.growthRate * bias * localPenalty * demandBonus) {
               this.state.map[y][x] = TileType.RESIDENTIAL_L1;

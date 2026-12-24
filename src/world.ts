@@ -1,6 +1,6 @@
 import * as T from "three";
 import { building, type Box } from "./models";
-import { BUILDING_SIZES } from "./constants";
+import { BUILDING_SIZES, isRoad, TileType } from "./constants";
 import type { GameEngine } from "./engine";
 import { Traffic } from "./traffic";
 
@@ -210,19 +210,29 @@ export class World {
   private road(x: number, z: number, map: number[][], bridge: boolean) {
     const b = this.blocks.add;
     b(x, 0.011, z, 1, 0.038, 1, bridge ? "#e8d9bc" : "#d4d2bd");
-    b(x, 0.033, z, 0.68, 0.008, 0.68, "#586372");
+    // 細街路は幅を狭め、中央線を引かない。幹線との境目は狭い方の幅に合わせる。
+    const trunk = map[z][x] === TileType.ROAD;
+    const width = trunk ? 0.68 : 0.54;
+    const color = trunk ? "#586372" : "#737d86";
+    b(x, 0.033, z, width, 0.008, width, color);
     for (const [u, v] of [
       [1, 0],
       [0, 1],
       [-1, 0],
       [0, -1],
     ]) {
-      if (map[z + v]?.[x + u] !== -1) continue;
-      b(x + 0.42 * u, 0.033, z + 0.42 * v, u ? 0.161 : 0.68, 0.008, v ? 0.161 : 0.68, "#586372");
+      const next = map[z + v]?.[x + u] ?? TileType.EMPTY;
+      if (!isRoad(next)) continue;
+      const avenue = trunk && next === TileType.ROAD;
+      const arm = avenue ? 0.68 : 0.54;
+      const at = 0.25 + width / 4;
+      const length = 0.501 - width / 2;
+      b(x + at * u, 0.033, z + at * v, u ? length : arm, 0.008, v ? length : arm, color);
+      if (!avenue) continue;
       b(x + 0.36 * u, 0.04, z + 0.36 * v, u ? 0.22 : 0.024, 0.004, v ? 0.22 : 0.024, "#fff5db");
     }
     if (bridge) {
-      const horizontal = map[z][x + 1] === -1 || map[z][x - 1] === -1;
+      const horizontal = isRoad(map[z][x + 1]) || isRoad(map[z][x - 1]);
       for (const a of [-0.46, 0.46])
         b(
           x + (horizontal ? 0 : a),
@@ -261,7 +271,7 @@ export class World {
           if (k < 0.045 + Math.max(0, grove) * 0.23)
             this.tree(x + 0.25 * k, z - 0.2 * k, 0.55 + hash(z, x) * 0.97);
           else if (k > 0.89) b(x, -0.009, z, 0.98, 0.004, 0.98, k > 0.96 ? "#a3d67c" : "#94c973");
-        } else if (tile === -1) this.road(x, z, s.map, wet);
+        } else if (isRoad(tile)) this.road(x, z, s.map, wet);
         else if (tile && !used.has(id)) {
           const { width: w, height: h } = BUILDING_SIZES[tile] ?? { width: 1, height: 1 };
           for (let i = 0; i < w; i++) for (let j = 0; j < h; j++) used.add(id + j * n + i);
@@ -277,7 +287,7 @@ export class World {
                 : this.layer === "水道"
                   ? +!s.waterGrid[z][x]
                   : s.pollutionMap[z][x] / 100;
-          if (this.layer !== "交通" || tile === -1)
+          if (this.layer !== "交通" || isRoad(tile))
             this.glow.add(
               x,
               0.07,
