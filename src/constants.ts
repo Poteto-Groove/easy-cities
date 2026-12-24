@@ -410,6 +410,17 @@ export const DEMAND_MODEL = {
   minHousingGrowthDemand: 40, // 住宅需要がこれ未満なら住宅の自動の新築と高層化を止める（40 = 求人が働き手の約80%）
 };
 
+// 通勤圏。時間は道路1マスを進む長さで数え、混雑はまだ含めない。
+export const COMMUTE_MODEL = {
+  trunkTime: 1, // 幹線1マスの時間
+  localTime: 2, // 細街路1マスの時間
+  near: 20, // ここまでは通いやすい
+  far: 40, // これを超えると通えない
+  rounds: 16, // 満員の職場から次の職場へ回す回数の上限
+  farFactor: 0.6, // 遠い場所の住宅の成長倍率
+  unreachableFactor: 0.2, // 通えない場所の住宅の成長倍率
+};
+
 // 細街路の自動生成。間隔4マスで初期都市と同じ3×3マスの街区ができる。
 export const STREET_BALANCE = {
   monthlyLimit: 1, // 1か月に敷く本数の上限

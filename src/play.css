@@ -266,7 +266,7 @@ em {
   position: fixed;
   left: 50%;
   transform: translateX(-50%);
-  white-space: nowrap;
+  white-space: pre;
 }
 #notice {
   top: 143px;

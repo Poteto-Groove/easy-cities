@@ -85,6 +85,8 @@ export class GameEngine {
   employment = { workers: 0, jobs: 0, commercial: 0, industrial: 0, office: 0 };
   officeDemand = DEMAND_MODEL.bootstrapDemand;
   canDevelop?: (x: number, y: number) => boolean;
+  // 住宅の新築と高層化に掛ける倍率（y * gridSize + x）。未設定なら掛けない。
+  housingFactors?: ArrayLike<number>;
   // 撤去した細街路のマス（y * gridSize + x）。同じ場所に自動生成しない。
   readonly streetBlocks = new Set<number>();
   private _state: GameState;
@@ -528,6 +530,9 @@ export class GameEngine {
             localPenalty *= this.demandMult(this.state.industrialDemand);
           } else if (tile >= TileType.OFFICE_L1 && tile <= TileType.OFFICE_L4) {
             localPenalty *= this.demandMult(this.officeDemand);
+          }
+          if (this.housingFactors && tile >= TileType.EMPTY && tile <= TileType.RESIDENTIAL_L4) {
+            localPenalty *= this.housingFactors[idx];
           }
 
           // 新規建設（道路隣接）
