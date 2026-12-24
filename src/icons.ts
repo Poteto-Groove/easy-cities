@@ -48,6 +48,10 @@ const tiles = [
     block(24, 30, 12, 8, "#f58e3e") +
     block(24, 22, 7, 13, "#bb85db"),
   '<rect x="4" y="28" width="32" height="11" fill="#415069" rx="5"/><path fill="#ffb414" d="M5 29V17h8V7h15v12h6v10z"/><path fill="#40607b" d="M16 10h9v10h-9z"/><path fill="#f18c28" d="M31 33l7-14 5 17-13 4z"/>',
+  block(24, 40, 16, 5, "#d6e9f2") +
+    block(27, 34, 11, 17, "#4cb4db") +
+    block(19, 36, 9, 25, "#286dbb") +
+    '<path d="M14 9v24m9-24v24m10-19v16" stroke="#dbf8ff" stroke-width="2"/>',
 ];
 export const art = (i: number) =>
   `<svg viewBox="0 0 48 46" aria-hidden="true">${block(24, 45, 22, 4, i === 0 ? "#c8d5d9" : "#87ce66")}${tiles[i]}</svg>`;
