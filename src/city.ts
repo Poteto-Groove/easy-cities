@@ -121,6 +121,35 @@ export class City {
     return LEVELS[this.level - 1] >= this.unlockAt(type);
   }
 
+  get comfortPenalty(): number {
+    const tax = Math.max(0, this.tax - 10);
+    const cuts = Math.max(0, (100 - this.budget) / 5);
+    return Math.min(20, Math.round(tax + cuts));
+  }
+
+  get goals() {
+    const { population, powerSupplyRate, waterSupplyRate } = this.engine.state;
+    let streak = 0;
+    for (let i = this.history.length - 1; i >= 0 && this.history[i].net > 0; i--) streak++;
+    const supply = Math.min(powerSupplyRate, waterSupplyRate);
+    return [
+      {
+        name: "安定財政",
+        target: 3000,
+        condition: "6か月連続黒字",
+        progress: `連続黒字 ${Math.min(streak, 6)} / 6か月`,
+        met: population >= 3000 && streak >= 6,
+      },
+      {
+        name: "暮らしの基盤",
+        target: 4000,
+        condition: "電力・給水ともに95%以上",
+        progress: `電力 ${Math.floor(powerSupplyRate)}% ／ 給水 ${Math.floor(waterSupplyRate)}%`,
+        met: population >= 4000 && supply >= 95,
+      },
+    ];
+  }
+
   tick(): void {
     const s = this.engine.state;
     if (s.paused || s.gameOver) return;
@@ -131,6 +160,8 @@ export class City {
     this.engine.grow();
     const opening = s.money;
     this.engine.monthlyUpdate();
+    // 毎月計算し直した基礎値に一度だけ適用する。
+    s.comfort = Math.max(0, s.comfort - this.comfortPenalty);
     // 基本税率・標準予算での月次決算を政策適用後の値に置き換える。
     const report = s.lastReport;
     report.revenue = Math.round(report.revenue * taxFactor);
@@ -154,6 +185,7 @@ export class City {
     if (this.level >= 3) award("人口5,000人");
     if (this.level >= 4) award("人口15,000人");
     if (population >= 1000 && comfort >= 90) award("快適度90の街");
+    for (const goal of this.goals) if (goal.met) award(goal.name);
     if (this.history.length >= 12 && this.history.slice(-12).every((h) => h.net > 0)) {
       award("12か月連続黒字");
     }

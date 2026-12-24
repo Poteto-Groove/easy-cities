@@ -5,6 +5,50 @@ import { river } from "./world";
 import { TileType as T } from "./constants";
 
 describe("Easy Cities 3D", () => {
+  test("標準政策は減点なし、増税と予算削減の減点は月ごとに再計算する", () => {
+    const city = new City(true, "small");
+    expect(city.comfortPenalty).toBe(0);
+    city.tax = 15;
+    city.budget = 75;
+    expect(city.comfortPenalty).toBe(10);
+    city.tax = 20;
+    city.budget = 50;
+    expect(city.comfortPenalty).toBe(20);
+    const s = city.engine.state;
+    s.settings.disastersEnabled = false;
+    for (let i = 0; i < 2; i++) {
+      const opening = s.money;
+      city.tick();
+      const adjusted = s.comfort;
+      s.money = opening;
+      const base = city.engine.calculateComfort();
+      expect(adjusted).toBe(Math.max(0, base - 20));
+      s.money += s.lastReport.net;
+      s.comfort = adjusted;
+    }
+  });
+  test("安定財政は人口と直近6決算を判定し、収支ゼロで連続記録が切れる", () => {
+    const city = new City(false, "small");
+    city.history = Array.from({ length: 6 }, () => ({ money: 1, population: 3000, net: 1 }));
+    city.engine.state.population = 2999;
+    expect(city.goals[0].met).toBe(false);
+    city.engine.state.population++;
+    expect(city.goals[0].met).toBe(true);
+    city.history[0].net = 0;
+    expect(city.goals[0].met).toBe(false);
+  });
+  test("暮らしの基盤は両方の供給率が95%以上必要", () => {
+    const city = new City(false, "small");
+    const s = city.engine.state;
+    s.population = 4000;
+    s.powerSupplyRate = 95;
+    s.waterSupplyRate = 94.99;
+    expect(city.goals[1].met).toBe(false);
+    s.waterSupplyRate = 95;
+    expect(city.goals[1].met).toBe(true);
+    s.powerSupplyRate = 94;
+    expect(city.goals[1].met).toBe(false);
+  });
   test("初期都市には河川上の敷地がなく駅間バスが運行する", () => {
     const { engine } = new City(true, "small");
     const { map, gridSize } = engine.state;
