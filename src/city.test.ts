@@ -59,6 +59,38 @@ describe("Easy Cities 3D", () => {
     }
   });
 
+  test("求人不足の間は住宅の新築と高層化が止まり、求人を足すと再開する", () => {
+    const { engine } = new City(false, "small");
+    const s = engine.state;
+    // 住民100人＝働き手50人。周囲の空き地は、判定が通れば必ず新築される成長率にする。
+    s.map[10].fill(T.RESIDENTIAL_L2, 10, 12);
+    engine.setGrowthRate(10000);
+    const houses = () => s.map.flat().filter((t) => t === T.RESIDENTIAL_L1).length;
+
+    // 求人35（需要35）: 新築も高層化も止まる。
+    s.map[40].fill(T.COMMERCIAL_L1, 40, 47);
+    engine.calculatePopulation();
+    expect(engine.employment).toMatchObject({ workers: 50, jobs: 35 });
+    expect(s.residentialDemand).toBe(35);
+    s.map[40].fill(T.EMPTY, 40, 47);
+    engine.grow();
+    expect(houses()).toBe(0);
+    expect(s.map[10][10]).toBe(T.RESIDENTIAL_L2);
+
+    // 手動の住宅指定は止めない。
+    s.buildMode = "residential";
+    expect(engine.build(30, 30)).toBe(true);
+    s.map[30][30] = T.EMPTY;
+
+    // 求人40（需要40＝境目）: 新築も高層化も再開する。
+    s.map[40].fill(T.COMMERCIAL_L1, 40, 48);
+    engine.calculatePopulation();
+    expect(s.residentialDemand).toBe(40);
+    engine.grow();
+    expect(s.map[9][10]).toBeGreaterThanOrEqual(T.RESIDENTIAL_L1);
+    expect(s.map[10][10]).toBe(T.RESIDENTIAL_L3);
+  });
+
   test("初期都市の住民・働き手・求人を区別し、駅と病院は利用可能", () => {
     const city = new City();
     expect(city.engine.state.population).toBe(1500);

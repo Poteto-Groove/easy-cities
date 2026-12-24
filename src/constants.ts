@@ -400,6 +400,7 @@ export const DEMAND_MODEL = {
   growthMultSlope: 0.006, // 需要→成長倍率の傾き
   growthMultMin: 0.7,
   growthMultMax: 1.3,
+  minHousingGrowthDemand: 40, // 住宅需要がこれ未満なら住宅の自動の新築と高層化を止める（40 = 求人が働き手の約80%）
 };
 
 // grow() の基礎成長率・波及/高層化の倍率を定数化（旧: engine.ts 内のマジックナンバー）。
