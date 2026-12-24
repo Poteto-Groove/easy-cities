@@ -1,0 +1,232 @@
+import {
+  BUILDING_SIZES,
+  GROWTH_BALANCE,
+  MAP_SIZES,
+  TileType as T,
+  type MapSize,
+} from "./constants";
+import { GameEngine, type GameState } from "./engine";
+import { deserializeState, serializeState } from "./storage";
+
+const SAVE_KEY = "easy-cities-3d-v1";
+export const LEVELS = [0, 1200, 5000, 15000] as const;
+type Sample = Pick<GameState, "population" | "money"> & { net: number };
+
+// 座標は街の中央を原点とする。施設の指定位置は敷地の左上。
+function seedTown({ map, gridSize }: GameState) {
+  const c = gridSize / 2;
+  const place = (x: number, z: number, type: T) => {
+    const { width, height } = BUILDING_SIZES[type] ?? { width: 1, height: 1 };
+    for (let dz = 0; dz < height; dz++) {
+      map[c + z + dz].fill(type, c + x, c + x + width);
+    }
+  };
+  for (let i = -6; i <= 6; i++) {
+    for (const avenue of [-6, -2, 2, 6]) {
+      place(i, avenue, T.ROAD);
+      place(avenue, i, T.ROAD);
+    }
+  }
+  place(-7, 2, T.ROAD);
+  place(-2, 7, T.ROAD);
+  place(2, -7, T.ROAD);
+  place(7, -2, T.ROAD);
+  place(0, 0, T.STATION);
+  place(-5, 3, T.STATION);
+  place(3, 0, T.PARK);
+  place(-5, -5, T.PARK);
+  place(0, 4, T.PARK);
+  place(-5, 0, T.SCHOOL);
+  place(3, -5, T.FIRE_STATION);
+  place(5, -7, T.POWER_PLANT);
+  place(7, 1, T.WATER_TREATMENT);
+
+  // 3×3 街区。低層住宅を外周に残し駅前に商業施設を集中させる。
+  const plots: Record<string, T> = {
+    h: T.RESIDENTIAL_L1,
+    H: T.RESIDENTIAL_L2,
+    A: T.RESIDENTIAL_L3,
+    R: T.RESIDENTIAL_L4,
+    s: T.COMMERCIAL_L1,
+    S: T.COMMERCIAL_L2,
+    B: T.COMMERCIAL_L3,
+    T: T.COMMERCIAL_L4,
+    i: T.INDUSTRIAL_L1,
+    I: T.INDUSTRIAL_L2,
+  };
+  const blocks = [
+    ["..h h.H ..i", "... .h. ..I", "hHs RsA i.I"],
+    ["h.H BTH Sh.", "..s S.. ..h", "..A s.. ..H"],
+    ["..s HsS hHh", "... h.. s.h", "hhH h.. H.h"],
+  ];
+  blocks.forEach((block, row) => {
+    block.forEach((line, dz) => {
+      [...line].forEach((ch, dx) => {
+        if (plots[ch]) place(dx - 5, row * 4 + dz - 5, plots[ch]);
+      });
+    });
+  });
+}
+
+function isSample(value: unknown): value is Sample {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "population" in value &&
+    Number.isFinite(value.population) &&
+    "money" in value &&
+    Number.isFinite(value.money) &&
+    "net" in value &&
+    Number.isFinite(value.net)
+  );
+}
+
+export class City {
+  readonly engine: GameEngine;
+  tax = 10;
+  budget = 100;
+  level = 1;
+  achievements: string[] = [];
+  history: Sample[] = [];
+
+  constructor(starter = true, size: MapSize = "medium") {
+    this.engine = new GameEngine({
+      mapSize: size,
+      difficulty: "normal",
+      disastersEnabled: false,
+      pollutionEnabled: true,
+      slumEnabled: false,
+    });
+    const state = this.engine.state;
+    // 既定の中央駅を含めて初期配置をこのモードで管理する。
+    for (const row of state.map) row.fill(T.EMPTY);
+    if (starter) {
+      seedTown(state);
+      this.engine.calculatePopulation();
+      this.engine.monthlyUpdate();
+    }
+    // 引き継ぎ前の初回決算では災害を抽選しない。
+    state.settings.disastersEnabled = true;
+    this.record();
+  }
+
+  unlockAt(type: number): number {
+    if (type === T.HOSPITAL || type === T.STATION) return LEVELS[1];
+    if (type === T.LANDMARK_STADIUM) return LEVELS[2];
+    if (type === T.LANDMARK_AIRPORT) return LEVELS[3];
+    return 0;
+  }
+
+  unlocked(type: number): boolean {
+    return LEVELS[this.level - 1] >= this.unlockAt(type);
+  }
+
+  tick(): void {
+    const s = this.engine.state;
+    if (s.paused || s.gameOver) return;
+    const budgetFactor = this.budget / 100;
+    const taxFactor = this.tax / 10;
+    this.engine.setGrowthRate(GROWTH_BALANCE.baseRate * budgetFactor * (1.8 - 0.8 * taxFactor));
+    this.engine.updateInfrastructure();
+    this.engine.grow();
+    const opening = s.money;
+    this.engine.monthlyUpdate();
+    // 基本税率・標準予算での月次決算を政策適用後の値に置き換える。
+    const report = s.lastReport;
+    report.revenue = Math.round(report.revenue * taxFactor);
+    report.maintenance = Math.round(report.maintenance * budgetFactor);
+    report.net = report.revenue - report.maintenance - report.disaster;
+    s.money = opening + report.net;
+    s.gameOver = !s.settings.sandbox && s.money < 0;
+    s.paused = s.gameOver;
+    this.record();
+  }
+
+  private record(): void {
+    const { population, money, lastReport, comfort } = this.engine.state;
+    this.history.push({ population, money, net: lastReport.net });
+    if (this.history.length > 60) this.history.shift();
+    this.level = Math.max(this.level, LEVELS.filter((n) => population >= n).length);
+    const award = (name: string) => {
+      if (!this.achievements.includes(name)) this.achievements.push(name);
+    };
+    if (this.level >= 2) award("人口1,200人");
+    if (this.level >= 3) award("人口5,000人");
+    if (this.level >= 4) award("人口15,000人");
+    if (population >= 1000 && comfort >= 90) award("快適度90の街");
+    if (this.history.length >= 12 && this.history.slice(-12).every((h) => h.net > 0)) {
+      award("12か月連続黒字");
+    }
+  }
+
+  save(): boolean {
+    const { tax, budget, level, achievements, history } = this;
+    const state = this.engine.state;
+    try {
+      localStorage.setItem(
+        SAVE_KEY,
+        JSON.stringify({
+          size: state.settings.mapSize,
+          state: serializeState(state),
+          report: state.lastReport,
+          tax,
+          budget,
+          level,
+          achievements,
+          history,
+        }),
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  static load(): City | null {
+    try {
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return null;
+      const data: Record<string, unknown> = JSON.parse(raw);
+      const { size, tax, budget, level, achievements, history, report } = data;
+      if (size !== "small" && size !== "medium" && size !== "large") return null;
+      const state = deserializeState(data.state, MAP_SIZES[size].gridSize);
+      if (
+        !state ||
+        state.settings.mapSize !== size ||
+        typeof tax !== "number" ||
+        tax < 5 ||
+        tax > 20 ||
+        typeof budget !== "number" ||
+        budget < 50 ||
+        budget > 150 ||
+        typeof level !== "number" ||
+        !Number.isInteger(level) ||
+        level < 1 ||
+        level > LEVELS.length ||
+        !Array.isArray(achievements) ||
+        !achievements.every((a) => typeof a === "string") ||
+        !Array.isArray(history) ||
+        !history.every(isSample)
+      )
+        return null;
+      const city = new City(false, size);
+      city.engine.state = state;
+      city.engine.updateInfrastructure();
+      if (report && typeof report === "object") {
+        const numbers = report as Record<string, unknown>;
+        for (const k of Object.keys(state.lastReport) as Array<keyof GameState["lastReport"]>) {
+          const value = numbers[k];
+          if (typeof value === "number" && Number.isFinite(value)) state.lastReport[k] = value;
+        }
+      }
+      city.tax = tax;
+      city.budget = budget;
+      city.level = level;
+      city.achievements = achievements;
+      city.history = history.slice(-60);
+      return city;
+    } catch {
+      return null;
+    }
+  }
+}

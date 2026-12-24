@@ -78,6 +78,7 @@ export interface GameState {
 }
 
 export class GameEngine {
+  canDevelop?: (x: number, y: number) => boolean;
   private _state: GameState;
   // Step4リバランス: 初期値を GROWTH_BALANCE.baseRate から取る（値自体は旧 0.02 のまま不変）。
   private growthRate: number = GROWTH_BALANCE.baseRate;
@@ -192,6 +193,32 @@ export class GameEngine {
   }
 
   // 建設処理
+  // 描画と同じ行優先順で敷地を復元し、隣接する同種施設を区別する。
+  private clearLot(x: number, y: number): void {
+    const { map, gridSize } = this.state;
+    const type = map[y][x];
+    const size = BUILDING_SIZES[type];
+    if (!size || (size.width === 1 && size.height === 1)) {
+      map[y][x] = TileType.EMPTY;
+      return;
+    }
+    const covered = new Set<number>();
+    for (let z = 0; z <= y; z++) {
+      for (let col = 0; col < gridSize; col++) {
+        if (map[z][col] !== type || covered.has(z * gridSize + col)) continue;
+        const hit = col <= x && x < col + size.width && y < z + size.height;
+        for (let j = z; j < z + size.height; j++) {
+          for (let i = col; i < col + size.width; i++) {
+            if (map[j]?.[i] !== type) continue;
+            if (hit) map[j][i] = TileType.EMPTY;
+            else covered.add(j * gridSize + i);
+          }
+        }
+        if (hit) return;
+      }
+    }
+  }
+
   build(x: number, y: number): boolean {
     if (x < 0 || y < 0 || x >= this.gridSize || y >= this.gridSize) return false;
 
@@ -213,44 +240,7 @@ export class GameEngine {
         }
 
         // 複数マス占有建築物の場合、全体を削除
-        if (BUILDING_SIZES[tileType]) {
-          const size = BUILDING_SIZES[tileType];
-          // 建築物の左上を探す（クリックされたタイルから推測）
-          let startX = x;
-          let startY = y;
-
-          // 同じタイプのタイルをスキャンして左上を見つける
-          for (let sy = Math.max(0, y - size.height); sy <= Math.min(this.gridSize - 1, y); sy++) {
-            for (let sx = Math.max(0, x - size.width); sx <= Math.min(this.gridSize - 1, x); sx++) {
-              if (this.state.map[sy][sx] === tileType) {
-                // この位置が左上の候補
-                let isLeftTop = true;
-                // 左上に同じタイプがないか確認
-                if (sx > 0 && this.state.map[sy][sx - 1] === tileType) isLeftTop = false;
-                if (sy > 0 && this.state.map[sy - 1][sx] === tileType) isLeftTop = false;
-
-                if (isLeftTop) {
-                  startX = sx;
-                  startY = sy;
-                }
-              }
-            }
-          }
-
-          // 左上から始まる全タイルを削除
-          for (let dy = 0; dy < size.height; dy++) {
-            for (let dx = 0; dx < size.width; dx++) {
-              const nx = startX + dx;
-              const ny = startY + dy;
-              if (nx >= 0 && ny >= 0 && nx < this.gridSize && ny < this.gridSize) {
-                this.state.map[ny][nx] = TileType.EMPTY;
-              }
-            }
-          }
-        } else {
-          // 1マス建築物の場合は通常削除
-          this.state.map[y][x] = TileType.EMPTY;
-        }
+        this.clearLot(x, y);
       }
       return true;
     }
@@ -517,6 +507,7 @@ export class GameEngine {
           }
 
           const idx = y * this.gridSize + x;
+          if (this.state.map[y][x] === TileType.EMPTY && this.canDevelop && !this.canDevelop(x, y)) continue;
           const bias = biasMap[idx] * boostMap[idx];
 
           // ローカルペナルティを計算（電力・給水供給があるか）
@@ -1545,7 +1536,7 @@ export class GameEngine {
             if (this.state.map[y][x] === TileType.STATION) {
               this.boostMap = null;
             }
-            this.state.map[y][x] = TileType.EMPTY;
+            this.clearLot(x, y);
             // Step2リバランス: その場での money 減算をやめ、月次台帳に積算する
             // （monthlyUpdate() の収支適用時に一括反映されるため決定論的・追跡可能になる）。
             this.disasterDamage += DISASTER_BALANCE.disasterDamageCost;
