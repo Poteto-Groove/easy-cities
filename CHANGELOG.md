@@ -3,7 +3,25 @@
 このプロジェクトの注目すべき変更はすべてこのファイルに記録します。
 フォーマットは [Keep a Changelog](https://keepachangelog.com/ja/1.0.0/) に、バージョニングは [Semantic Versioning](https://semver.org/lang/ja/) に準拠します。
 
-現在のゲームバランス・仕様の詳細は [docs/GAMEPLAY.md](docs/GAMEPLAY.md) を参照してください。
+3D版の[遊び方](docs/3D.md)と[開発計画](docs/ROADMAP.md)を参照してください。ゲーム内には[プレイヤー向けの要約](src/updates.ts)を表示します。
+
+## 3D版・開発中（未リリース）
+
+### 2026-12-25
+
+- 都市メニューにクレジット・ライセンスとアップデート情報を追加。新着通知と既読状態を都市セーブから分離。
+- Poteto-Groove Team 名義でコードを GPL-3.0-only、指定する独立素材を CC BY-NC-SA 4.0 とし、旧版と Three.js の MIT 許諾文を同梱。
+- [#4](https://github.com/Poteto-Groove/easy-cities/pull/4) 幹線から細街路を月1本まで生成。撤去地点の保護、道路ツールでの切替、保存・復元に対応。
+- [#1](https://github.com/Poteto-Groove/easy-cities/pull/1)・[#3](https://github.com/Poteto-Groove/easy-cities/pull/3) 人口と求人を分離し、業務区を追加。住宅需要40未満では住宅の自動成長を停止。旧3D版のセーブを保持し、現行版は別枠で保存。
+
+### 2026-12-24
+
+- Three.js による3D描画、昼夜の変化、道路交通、駅間バス、都市の保存に対応。
+- 税率と公共予算による快適度の変化、連続黒字や供給率を使った成長目標を追加。
+
+## 旧2D版の記録
+
+以下は [旧版の仕様](docs/GAMEPLAY.md) に対応する履歴です。
 
 ## [2.0.0] - 2026-07-24
 

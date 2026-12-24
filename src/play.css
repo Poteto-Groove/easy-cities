@@ -306,6 +306,125 @@ dialog {
   line-height: 1.75;
   font-weight: 500;
 }
+#menu {
+  position: relative;
+}
+#menu.has-news::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  background: #ed653c;
+  border: 2px solid white;
+  border-radius: 50%;
+  width: 9px;
+  height: 9px;
+}
+.info-links {
+  display: grid;
+  border-top: 1px solid #d9e6ea;
+  padding: 12px 0;
+}
+.info-links button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.info-links button::after {
+  content: "›";
+  margin-left: auto;
+  color: var(--mint);
+}
+dialog:has(.info-page) {
+  width: min(560px, 94vw);
+  user-select: text;
+}
+dialog:has(.info-page) h2 {
+  padding-right: 32px;
+  font-size: clamp(17px, 4vw, 22px);
+  margin: 0;
+}
+.info-page .to-menu {
+  background: transparent;
+  padding: 4px 0;
+  margin: 0 0 10px;
+}
+.info-page a,
+.info-page .to-menu,
+.info-page summary {
+  color: #096c62;
+  font-weight: 700;
+  cursor: pointer;
+}
+.release,
+.studio {
+  background: #eef6f7;
+  padding: 16px 18px;
+  margin-bottom: 14px;
+  border-radius: 15px;
+}
+.studio {
+  background: #124c53;
+  color: #cef1ea;
+  font-size: 12px;
+}
+.studio strong {
+  display: block;
+  font-size: 22px;
+  color: white;
+}
+.studio small {
+  color: inherit;
+  font-size: 13px;
+}
+.release time {
+  font-weight: 700;
+  color: #436579;
+}
+.info-page p {
+  margin: 4px 0 8px;
+}
+.release section + section,
+.info-page details {
+  margin-top: 12px;
+  border-top: 1px solid #d1e1e6;
+  padding-top: 10px;
+}
+.release h3 {
+  margin-top: 6px;
+}
+.new-tag,
+[data-kind] {
+  display: inline-block;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 800;
+  background: var(--mint);
+  color: white;
+  padding: 1px 7px;
+  margin-right: 8px;
+  vertical-align: 2px;
+}
+.new-tag {
+  margin-left: 8px;
+  background: #ffd078;
+  color: #58310b;
+}
+[data-kind="改善"] {
+  background: #296296;
+}
+[data-kind="不具合修正"] {
+  background: #755587;
+}
+.info-page pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  max-height: 36vh;
+  background: #eff4f6;
+  padding: 12px;
+  font: 13px/1.6 monospace;
+}
 dialog::backdrop {
   background: #112f494f;
   backdrop-filter: blur(4px);
