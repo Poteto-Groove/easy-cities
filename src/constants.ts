@@ -412,9 +412,10 @@ export const DEMAND_MODEL = {
 
 // 細街路の自動生成。間隔4マスで初期都市と同じ3×3マスの街区ができる。
 export const STREET_BALANCE = {
-  monthlyLimit: 2, // 1か月に敷く本数の上限
+  monthlyLimit: 1, // 1か月に敷く本数の上限
   spacing: 4, // 1本の長さと、並行する道路との間隔
   reach: 8, // 幹線から離れてよいマス数
+  blockMargin: 1, // 撤去した場所の両脇で、敷かずに残すマス数
   housingRange: 3, // 起点の周囲でこのマス数まで住宅を数える
   minHousing: 3, // 周囲の住宅がこの軒数以上なら枝を伸ばす
 };
