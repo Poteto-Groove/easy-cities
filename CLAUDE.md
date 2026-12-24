@@ -50,4 +50,10 @@ npm run build
 
 - 開発用の統合先は `dev/easy-cities-3d`。`main` への push で [Pages 配信](.github/workflows/deploy.yml) が起動する。ゲーム公開は保留中。開発ブランチのコードも外部から閲覧できる。
 - commit、push、force push の前に `.gitignore` と対象差分を確認し、操作ごとにユーザーの承認範囲を守る。自動コミット禁止。コミットは日本語の Conventional Commits 形式を使う。
-- 未追跡の `public/models/` を一括追加しない。Vite は `public/` のファイルを配布物にコピーするため、公開前に素材の出所、利用条件、出力内容を確認する。
+- 配布対象は `vite.config.ts` に明示する。未追跡の `public/models/` を一括追加しない。素材の出所と許諾を確認し、CC 対象は README に明記する。コードと独立素材の適用範囲は [README](README.md#ライセンス) を参照する。
+
+## 更新のお知らせ
+
+- 開発者向けの変更は [CHANGELOG.md](CHANGELOG.md) の未リリース欄に記録する。
+- 遊び方が変わるときは [src/updates.ts](src/updates.ts) にも新しい順で追記する。「新機能」「改善」「不具合修正」から選び、何が変わったか、どこを操作するかを短く書く。内部実装やPR番号は載せない。
+- 新しい配信ごとに固有の id を付ける。表記修正だけなら id を変えない。都市メニューから開いて NEW が消え、次回起動で再通知されないことを確認する。
