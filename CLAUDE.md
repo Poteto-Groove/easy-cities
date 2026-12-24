@@ -1,69 +1,53 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Easy Cities 3D は TypeScript と Three.js で作るブラウザ向け都市経営ゲーム。プレイヤーが交通網や主要な用途を決め、住宅街が自然に育つ様子を楽しめることを目指す。
 
-## ⚠️ 必ず参照する
+## 作業を始める前に
 
-作業前に、ユーザーのグローバル個人ルール `~/.claude/CLAUDE.md`（Windows: `C:\Users\waras\.claude\CLAUDE.md`）を**必ず参照し遵守すること**。基本方針・ワークフロー（調査→計画提示→承認後実装）、Git運用（自動コミット禁止、commit/push 前に承認）、禁止事項などはそちらに従う。本ファイルの内容と矛盾する場合はグローバルルールを優先する。
+1. ユーザーの `~/.claude/CLAUDE.md` を参照し、個人ルールを優先する。回答、計画、変更報告は日本語で簡潔に書く。
+2. `git status -sb` と `git log -1 --oneline` で現在地を確認する。既存の差分や未追跡の素材を保護する。
+3. [ロードマップ](docs/ROADMAP.md) で実装済みの範囲と担当を確認し、依頼に対応する作業票とコードを読む。資料の基準コミットから進んでいる場合は現行コードとテストで差を確認する。
+4. 現状、問題、変更予定、検証方法を伝え、不明点を質問する。ユーザーが承認した範囲で実装する。作業票の掲載だけでは着手の承認にならない。
 
-## Project
+## 担当と読む資料
 
-Browser-based 2D city-building simulation (Cities Skylines-style), TypeScript + Vite+, deployed to GitHub Pages. Supports mouse and touch (pinch-zoom, 2-finger pan, 1-finger draw). README.md (Japanese) holds the full gameplay/balance spec; `.github/copilot-instructions.md` mirrors much of this guidance.
+Claude は依頼されたゲーム機能の実装・テスト・修正を担当する。Codex は設計、3Dモデル、確認用ビューアー、差分レビューと動作確認を担当する。レビューだけを依頼されたときはファイルを変更せず、影響、再現条件、根拠となるファイルと行、足りない検証を重要度順に伝える。
 
-## Commands
+| 依頼 | 最初に読む資料 | コードの入口 |
+| --- | --- | --- |
+| ゲーム全体・UI | [設計方針](docs/GAME_DESIGN.md)、[構成と更新順](docs/ARCHITECTURE.md) | [play.ts](src/play.ts)、[play.css](src/play.css) |
+| 都市成長・収支・セーブ | [シミュレーション](docs/SIMULATION.md) | [city.ts](src/city.ts)、[engine.ts](src/engine.ts)、[storage.ts](src/storage.ts) |
+| 道路・公共交通 | [交通仕様](docs/TRANSPORT.md)、[03 道路](docs/tasks/03-road-system.md) | [traffic.ts](src/traffic.ts)、[world.ts](src/world.ts)、[constants.ts](src/constants.ts) |
+| モデルの連携・レビュー | [制作ガイド](docs/MODELS.md)、[01 試作](docs/tasks/01-model-assets.md)、[02 ビューアー](docs/tasks/02-model-viewer.md) | [models.ts](src/models.ts)、[world.ts](src/world.ts) |
 
-This project uses **Vite+** (`vp`), a unified toolchain. Do NOT call npm/pnpm/yarn, vitest, oxlint, or oxfmt directly.
+旧2D版の `docs/GAMEPLAY.md`、`IMPROVEMENT_PLAN.md`、`.github/copilot-instructions.md` や `package.json` の旧名称・公開先は3D版の仕様判断に使わない。
 
-```sh
-vp dev      # Dev server at localhost:5173
-vp build    # Production build → dist/
-vp check    # Format + lint + type-check — run before committing
-vp check --fix  # Auto-fix
-vp test     # Run tests (Vitest, via vite-plus)
-vp lint     # Lint only (Oxlint, type-aware)
-vp fmt      # Format only (Oxfmt)
+## 実装で守ること
+
+- TypeScript の strict を保ち、`any`、`@ts-ignore`、根拠のない非nullアサーションで問題を隠さない。依存追加や無関係な整形を行わない。
+- 住民数と求人を分ける。自然発生するのは住宅のみ。商業・業務・工業は手動指定後に成長する。政策変更時は月次処理の順序と実績への影響も確認する。
+- 保存仕様を変更する場合は旧データの扱いを先に合意する。旧3D版と2D版の保存を保護し、検証はテストデータで行う。
+- 描画フレーム数で月次の結果を変えない。表示のための乱数で都市成長の乱数列を進めない。地図変更時は描画、経路、保存への反映を確認する。
+
+## 実行と検証
+
+リポジトリ直下で実行する。既存の `package-lock.json` に合わせて npm を使う。新規チェックアウト時は `npm ci` で準備する。
+
+```nu
+npm run dev
 ```
 
-Run `vp install` after pulling. `npm run dev|build|preview` are thin wrappers over `vp`.
+コード変更後は関連する回帰テストを整備し、以下を実行する。画面や入力を変更した場合はブラウザでも確認する。
 
-- Import toolchain modules from `vite-plus`, never from `vite`/`vitest` directly: `import { defineConfig } from "vite-plus"`, `import { expect, test } from "vite-plus/test"`.
-- Type-aware lint and type-check are configured in `vite.config.ts` (`lint.options.typeAware/typeCheck`); no separate tsc step needed.
+```nu
+npm test
+npm run build
+```
 
-## Architecture
+ビルドは型検査と Vite ビルドを含む。Windows で npm 経由の起動に失敗する場合は [直接実行の手順](docs/3D.md#検証) を参照する。報告では実行結果と未確認事項を分け、仕様変更があれば対応する資料も更新する。
 
-All source is flat in `src/` (no subdirectories). `GameEngine.state` (a single `GameState` object, defined in `engine.ts`) is the single source of truth — `Renderer`, `UIManager`, and `StorageManager` all read/write that same object; nothing else holds mutable game state.
+## Git と公開
 
-| File           | Responsibility                                                                                                                                                                                                                                                        |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `constants.ts` | All game data: `TileType` enum, build costs, tax/maintenance, infrastructure & synergy effects. **Tune balance numbers here, not in `engine.ts`.**                                                                                                                    |
-| `engine.ts`    | `GameEngine` — owns `GameState`; key methods `build()`, `grow()`, `monthlyUpdate()`, `reset()`. Also owns the parallel grids (`powerGrid`, `waterGrid`, `fireMap`, `pollutionMap`, `diseaseMap`, etc.), each a `gridSize × gridSize` array recomputed during updates. |
-| `renderer.ts`  | `Renderer` — Canvas 2D rendering with viewport culling and camera pan/zoom; provides `screenToWorld()`.                                                                                                                                                               |
-| `storage.ts`   | `StorageManager` — localStorage save/load (3 slots) and JSON export/import.                                                                                                                                                                                           |
-| `ui.ts`        | `UIManager` — DOM-based HUD, draggable/resizable panels; separate desktop and mobile-tab layouts.                                                                                                                                                                     |
-| `main.ts`      | Entry point — wires the classes together and owns all input event handlers.                                                                                                                                                                                           |
-
-### TileType encoding (`constants.ts`)
-
-Infrastructure tiles are **negative** integers; zone tiles are **positive**, grouped by type with level as the ones digit:
-
-- Residential L1–L4 = 1–4, Commercial = 11–14, Industrial = 21–24
-- Infrastructure: ROAD = −1, STATION = −2, … WATER_TREATMENT = −9
-- Landmarks: STADIUM = −50, AIRPORT = −51
-
-Auto-growth upgrades a tile by **incrementing its `TileType`** (e.g. `RESIDENTIAL_L1` → `RESIDENTIAL_L2`), so contiguous numbering per zone type is load-bearing — keep levels adjacent when editing the enum.
-
-### Game loop (`main.ts`)
-
-`requestAnimationFrame` → `engine.grow()` every frame → `engine.monthlyUpdate()` every N frames (`N = 20 / gameSpeed`). Renderer and UI update every frame regardless of pause state.
-
-### Input → world coordinates
-
-Always convert pointer events CSS → canvas → world via `renderer.screenToWorld()` (handles DPR, CSS-vs-internal canvas size, and camera offset/zoom). Never read raw `clientX/Y` against world tiles.
-
-### Road drawing
-
-Drag-to-build fills tiles between the pointer's previous and current position with `bresenhamLine()` in `main.ts`, avoiding gaps during fast drags.
-
-## Deployment
-
-Push to `main` triggers `.github/workflows/deploy.yml` → `npm run build` → publishes `dist/` to GitHub Pages at https://warasugitewara.github.io/easy-cities-2d/. `vite.config.ts` uses `base: "/"` (custom domain via `public/CNAME`).
+- 開発用の統合先は `dev/easy-cities-3d`。`main` への push で [Pages 配信](.github/workflows/deploy.yml) が起動する。ゲーム公開は保留中。開発ブランチのコードも外部から閲覧できる。
+- commit、push、force push の前に `.gitignore` と対象差分を確認し、操作ごとにユーザーの承認範囲を守る。自動コミット禁止。コミットは日本語の Conventional Commits 形式を使う。
+- 未追跡の `public/models/` を一括追加しない。Vite は `public/` のファイルを配布物にコピーするため、公開前に素材の出所、利用条件、出力内容を確認する。
