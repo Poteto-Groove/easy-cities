@@ -1,0 +1,448 @@
+import "./play.css";
+import { City, LEVELS } from "./city";
+import { World, river } from "./world";
+import { BUILDING_SIZES, BUILD_COSTS, type MapSize } from "./constants";
+import { icon, art } from "./icons";
+
+const el = (id: string) => document.getElementById(id) as HTMLElement;
+const canvas = el("gameCanvas") as HTMLCanvasElement;
+const world = new World(canvas);
+let city = City.load() ?? new City();
+const state = () => city.engine.state;
+world.reset(city.engine);
+const fmt = (n: number) => Math.round(n).toLocaleString("ja-JP");
+const signed = (n: number) => (n >= 0 ? "+" : "−") + fmt(Math.abs(n));
+const names = ["道路", "住宅", "商業", "工業", "公共施設", "公園", "名所", "撤去"];
+const types = [-1, 1, 11, 21, -2, -3, -50, 0];
+const facilities: Record<number, [string, string]> = {
+  [-1]: ["道路", "road"],
+  1: ["住宅区", "residential"],
+  11: ["商業区", "commercial"],
+  21: ["工業区", "industrial"],
+  0: ["撤去", "demolish"],
+  [-2]: ["駅", "station"],
+  [-3]: ["公園", "park"],
+  [-4]: ["警察署", "police"],
+  [-5]: ["消防署", "fire_station"],
+  [-6]: ["病院", "hospital"],
+  [-7]: ["学校", "school"],
+  [-8]: ["発電所", "power_plant"],
+  [-9]: ["浄水場", "water_treatment"],
+  [-50]: ["競技場", "landmark_stadium"],
+  [-51]: ["空港", "landmark_airport"],
+};
+const cost = (t: number) => BUILD_COSTS[facilities[t][1]] ?? 0;
+const btn = (id: string, label: string, glyph = id) =>
+  `<button id="${id}" title="${label}" aria-label="${label}">${icon(glyph)}</button>`;
+el("ui-container").innerHTML = `
+<header>
+<button id="town" class="panel" title="都市レベル・実績">${art(2)}<span>みなと市<small id="level"></small></span></button>
+<button id="stats" class="panel" title="統計・財政">
+${icon("coin")}<span>資金<strong id="money"></strong></span><b id="net"></b>
+${icon("people")}<span>人口<strong id="pop"></strong></span>
+${icon("smile")}<span>快適度<strong id="comfort"></strong></span></button>
+<div class="panel" id="actions">${btn("layers", "マップ表示")}${btn("graph", "統計・財政")}${btn("help", "遊び方")}${btn("menu", "都市メニュー")}</div>
+</header>
+<div id="mapkey" class="panel" hidden></div>
+<aside class="panel">${btn("home", "中心へ戻る")}${btn("rotate", "視点を回転")}${btn("plus", "拡大")}${btn("minus", "縮小")}</aside>
+<div id="notice" hidden></div>
+<div id="quote" hidden></div>
+<footer>
+<div id="time" class="panel"><button id="day" title="昼夜の切替"></button><strong id="date"></strong>
+<div id="speeds">${[0, 1, 2, 4].map((v, i) => `<button data-speed="${v}" title="${v ? v + "倍速" : "一時停止"}">${i ? "▶".repeat(i) : "Ⅱ"}</button>`).join("")}</div></div>
+<nav class="panel">${names.map((name, i) => `<button data-tool="${i}" title="${i + 1}　${name}">${art(i)}${name}</button>`).join("")}</nav>
+<div id="demand" class="panel"><strong>都市の需要</strong><div>${["住", "商", "工"].map((a, i) => `<label>${a}<i><em id="bar${i}"></em></i></label>`).join("")}</div></div>
+</footer>
+<section id="palette" class="panel" hidden></section>
+<dialog id="modal"><div id="content"></div>${btn("close", "閉じる")}</dialog>`;
+const dialog = el("modal") as HTMLDialogElement;
+let speed = 1,
+  day = 0.44,
+  lightMode = 0,
+  elapsed = 0,
+  active = -1,
+  type: number | null = null;
+let timer = 0;
+function toast(text: string) {
+  el("notice").textContent = text;
+  el("notice").hidden = false;
+  clearTimeout(timer);
+  timer = window.setTimeout(() => (el("notice").hidden = true), 2800);
+}
+function hud() {
+  const s = state();
+  el("level").textContent =
+    "Lv. " + city.level + "　" + ["集落", "町", "都市", "大都市"][city.level - 1];
+  el("money").textContent = "¥" + fmt(s.money);
+  el("net").textContent = signed(s.lastReport.net);
+  el("net").classList.toggle("loss", s.lastReport.net < 0);
+  el("pop").textContent = fmt(s.population);
+  el("comfort").textContent = fmt(s.comfort) + "%";
+  el("date").textContent =
+    2026 +
+    Math.floor(Math.max(0, s.month - 1) / 12) +
+    "年 " +
+    ((Math.max(0, s.month - 1) % 12) + 1) +
+    "月";
+  el("day").innerHTML = icon(day < 0.25 || day > 0.75 ? "moon" : "sun");
+  document
+    .querySelectorAll<HTMLElement>("[data-speed]")
+    .forEach((b) => b.classList.toggle("on", Number(b.dataset.speed) === (s.paused ? 0 : speed)));
+  [s.residentialDemand, s.commercialDemand, s.industrialDemand].forEach(
+    (v, i) => (el("bar" + i).style.width = v + "%"),
+  );
+}
+function modal(title: string, body: string) {
+  el("content").innerHTML = `<h2>${title}</h2>${body}`;
+  if (!dialog.open) dialog.showModal();
+}
+function stats() {
+  const s = state(),
+    r = s.lastReport,
+    h = city.history;
+  const max = Math.max(1, ...h.map((p) => p.population));
+  const pts = h
+    .map((p, i) => `${(i * 320) / Math.max(1, h.length - 1)},${70 - (66 * p.population) / max}`)
+    .join(" ");
+  modal(
+    "都市統計・財政",
+    `<strong>人口推移　${fmt(s.population)}人</strong>　直近${h.length}か月
+ <svg class="chart" viewBox="0 0 320 72"><polygon fill="#d3f5ed" points="0,72 ${pts} ${h.length > 1 ? 320 : 0},72"/><polyline fill="none" stroke="#009e87" stroke-width="2" points="${pts}"/></svg>
+ <p>税収 ¥${fmt(r.revenue)}　維持費 ¥${fmt(r.maintenance)}　被害 ¥${fmt(r.disaster)}<br>月間収支　${signed(r.net)} 円</p>
+ <label>税率 <output id="taxVal">${city.tax}%</output><input type="range" id="tax" min="5" max="20" value="${city.tax}"></label>
+ <label>公共予算 <output id="budgetVal">${city.budget}%</output><input type="range" id="budget" min="50" max="150" step="5" value="${city.budget}"></label>
+ <small>増税すると税収が増え、発展が遅くなります。予算を増やすと発展が速まり、維持費が上がります。翌月から適用されます。</small>
+ <p>電力 ${fmt(s.powerSupplyRate)}%　給水 ${fmt(s.waterSupplyRate)}%　公害 ${fmt(s.pollutionLevel)}%<br>治安 ${fmt(s.securityLevel)}　教育 ${fmt(s.educationLevel)}　医療 ${fmt(s.medicalLevel)}　バス ${world.traffic.busLines} 路線</p>`,
+  );
+  for (const key of ["tax", "budget"] as const) {
+    const input = el(key) as HTMLInputElement;
+    input.oninput = () => {
+      city[key] = input.valueAsNumber;
+      el(key + "Val").textContent = input.value + "%";
+    };
+  }
+}
+el("stats").onclick = el("graph").onclick = stats;
+el("town").onclick = () => {
+  modal(
+    "みなと市　Lv. " + city.level,
+    `<p>人口 ${fmt(state().population)}人</p>` +
+      LEVELS.map(
+        (n, i) =>
+          `<p>${city.level > i ? "✓" : "○"}　${fmt(n)}人　${["基本施設", "駅・病院", "競技場", "空港"][i]}</p>`,
+      ).join("") +
+      "<h3>獲得した実績</h3><p id='awards'></p>",
+  );
+  el("awards").textContent = city.achievements.join(" ／ ") || "人口1,200人を目指しましょう";
+};
+el("help").onclick = () =>
+  modal(
+    "街づくりガイド",
+    `
+<h3>1　道路を延ばす</h3>道路を選び、既存の道路からドラッグします。川を横切ると橋になります。
+<h3>2　街区をつくる</h3>需要の高い住宅・商業・工業を道路沿いにドラッグして指定します。建物は自動で成長します。工場の公害に注意しましょう。
+<h3>3　暮らしを支える</h3>公共施設から発電所と浄水場を設置。道路沿いの駅を道路でつなぐとバスが走ります。火災には消防署、病気には病院が役立ちます。
+<h3>4　黒字を維持する</h3>上の資金欄から税率と予算を調整します。資金がマイナスになると破産です。人口15,000人で空港が解放されます。
+<hr>左ドラッグで移動・建設、右ドラッグで回転、ホイールでズーム。建設中は中ドラッグで移動。Esc で解除、Space で一時停止。1〜8 でツール選択。`,
+  );
+const save = () =>
+  toast(
+    city.save() ? "都市を保存しました" : "保存できません。ブラウザの空き容量を確認してください",
+  );
+function replace(next: City) {
+  city = next;
+  elapsed = 0;
+  speed = 1;
+  select(-1);
+  world.reset(city.engine);
+  hud();
+  dialog.close();
+}
+function menu() {
+  modal(
+    state().gameOver ? "破産しました" : "都市メニュー",
+    `
+ <p>このブラウザに自動保存します。新しい都市を開始すると現在の保存データを上書きします。</p>
+ <button id="save">今すぐ保存</button> <button id="load">保存から再開</button>
+ <h3>新しい都市</h3><select id="size"><option value="small">小 64 × 64</option><option value="medium" selected>中 128 × 128</option><option value="large">大 256 × 256</option></select>
+ <p><button id="starter">初期都市から</button> <button id="empty">更地から</button></p>
+ <small>Easy Cities 3D　・　PCブラウザ版</small>`,
+  );
+  el("save").onclick = save;
+  el("load").onclick = () => {
+    const next = City.load();
+    if (next) replace(next);
+    else toast("読み込めるデータがありません");
+  };
+  for (const key of ["starter", "empty"])
+    el(key).onclick = () => {
+      const size = (el("size") as HTMLSelectElement).value as MapSize;
+      modal(
+        "新しい都市を開始しますか？",
+        "<p>現在の都市は上書きされます。</p><button id='ok'>開始する</button> <button id='back'>戻る</button>",
+      );
+      el("back").onclick = menu;
+      el("ok").onclick = () => {
+        replace(new City(key === "starter", size));
+        save();
+      };
+    };
+}
+el("menu").onclick = menu;
+el("close").onclick = () => dialog.close();
+el("layers").onclick = () => {
+  modal(
+    "マップ表示",
+    ["通常", "電力", "水道", "交通", "公害"]
+      .map(
+        (k) => `<button data-layer="${k}" class="${world.layer === k ? "on" : ""}">${k}</button>`,
+      )
+      .join("") + "<p>赤は供給不足・混雑・公害の強い場所を示します。</p>",
+  );
+  document.querySelectorAll<HTMLElement>("[data-layer]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        world.layer = b.textContent ?? "通常";
+        world.rebuild(city.engine);
+        el("mapkey").hidden = world.layer === "通常";
+        el("mapkey").textContent = world.layer + "　🟢 良好　🔴 要改善";
+        dialog.close();
+      }),
+  );
+};
+function setSpeed(v: number) {
+  if (state().gameOver) {
+    menu();
+    return;
+  }
+  state().paused = !v;
+  if (v) speed = v;
+  hud();
+}
+document
+  .querySelectorAll<HTMLElement>("[data-speed]")
+  .forEach((b) => (b.onclick = () => setSpeed(Number(b.dataset.speed))));
+el("day").onclick = () => {
+  lightMode = (lightMode + 1) % 3;
+  day = lightMode === 1 ? 0.5 : lightMode === 2 ? 0 : 0.44;
+  toast(["昼夜を自動切替", "昼に固定", "夜に固定"][lightMode]);
+  hud();
+};
+function zoom(scale: number) {
+  world.zoom = Math.max(4, Math.min(world.n * 1.4, world.zoom * scale));
+  world.view();
+}
+el("plus").onclick = () => zoom(0.8);
+el("minus").onclick = () => zoom(1.25);
+el("home").onclick = () => world.reset(city.engine);
+el("rotate").onclick = () => {
+  world.angle += Math.PI / 4;
+  world.view();
+};
+
+const palette = el("palette");
+function select(index: number, chosen?: number) {
+  clearPreview();
+  active = index;
+  type = chosen ?? types[index] ?? null;
+  world.preview.visible = false;
+  world.grid.visible = index >= 0;
+  document
+    .querySelectorAll<HTMLElement>("[data-tool]")
+    .forEach((b) => b.classList.toggle("on", Number(b.dataset.tool) === index));
+  palette.hidden = index < 0;
+  if (index < 0) return;
+  const list =
+    index === 4 ? [-8, -9, -2, -4, -5, -6, -7] : index === 6 ? [-50, -51] : [types[index]];
+  if (chosen === undefined) type = list.find((t) => city.unlocked(t)) ?? null;
+  palette.innerHTML =
+    list
+      .map(
+        (t) =>
+          `<button data-pick="${t}" ${city.unlocked(t) ? "" : "disabled"} class="${t === type ? "on" : ""}">${facilities[t][0]}<small>${city.unlocked(t) ? "¥" + fmt(cost(t)) : fmt(city.unlockAt(t)) + "人"}</small></button>`,
+      )
+      .join("") + btn("cancel", "解除");
+  el("cancel").onclick = () => select(-1);
+  palette
+    .querySelectorAll<HTMLElement>("[data-pick]")
+    .forEach((b) => (b.onclick = () => select(index, Number(b.dataset.pick))));
+}
+document.querySelectorAll<HTMLElement>("[data-tool]").forEach(
+  (b) =>
+    (b.onclick = () => {
+      const i = Number(b.dataset.tool);
+      select(i === active ? -1 : i);
+    }),
+);
+type Cell = { x: number; z: number };
+function cell(e: MouseEvent) {
+  const p = world.point(e.clientX, e.clientY);
+  return { x: Math.round(p.x), z: Math.round(p.z) };
+}
+function points(a: Cell, b: Cell) {
+  const cells: Cell[] = [];
+  if (type === -1) {
+    for (let x = a.x; x !== b.x; x += Math.sign(b.x - a.x)) cells.push({ x, z: a.z });
+    for (let z = a.z; z !== b.z; z += Math.sign(b.z - a.z)) cells.push({ x: b.x, z });
+  } else if (type !== null && type > 0) {
+    for (let x = Math.min(a.x, b.x); x <= Math.max(a.x, b.x); x++)
+      for (let z = Math.min(a.z, b.z); z <= Math.max(a.z, b.z); z++) cells.push({ x, z });
+    return cells;
+  }
+  cells.push(b);
+  return cells;
+}
+function valid({ x, z }: Cell, t: number) {
+  const s = state();
+  if (!city.unlocked(t) || s.money < cost(t)) return false;
+  if (t === 0) return !!s.map[z]?.[x];
+  const size = BUILDING_SIZES[t] ?? { width: 1, height: 1 };
+  for (let j = z; j < z + size.height; j++)
+    for (let i = x; i < x + size.width; i++)
+      if (s.map[j]?.[i] !== 0 || (t !== -1 && river(i, j, s.gridSize))) return false;
+  return true;
+}
+function build(a: Cell, b: Cell, t: number) {
+  const s = state(),
+    key = facilities[t][1];
+  s.buildMode =
+    t === 0
+      ? "demolish"
+      : t === -1
+        ? "road"
+        : t === 1
+          ? "residential"
+          : t === 11
+            ? "commercial"
+            : t === 21
+              ? "industrial"
+              : t <= -50
+                ? "landmark"
+                : "infrastructure";
+  if (s.buildMode === "infrastructure") s.selectedInfrastructure = key;
+  if (s.buildMode === "landmark") s.selectedLandmark = key.slice(9);
+  let count = 0;
+  for (const p of points(a, b)) if (valid(p, t) && city.engine.build(p.x, p.z)) count++;
+  if (count) {
+    city.engine.updateInfrastructure();
+    world.rebuild(city.engine);
+    hud();
+  } else
+    toast(
+      s.money < cost(t)
+        ? "資金が不足しています"
+        : t === 0
+          ? "撤去する建物を選んでください"
+          : "空いている土地を選んでください",
+    );
+}
+let drag: { x: number; y: number; a: Cell; mode: string } | undefined;
+function clearPreview() {
+  world.preview.visible = false;
+  world.route.count = 0;
+  el("quote").hidden = true;
+}
+canvas.oncontextmenu = (e) => e.preventDefault();
+canvas.onwheel = (e) => {
+  e.preventDefault();
+  const p = world.point(e.clientX, e.clientY);
+  zoom(Math.exp(e.deltaY * 0.001));
+  world.center.add(p.sub(world.point(e.clientX, e.clientY)));
+  world.view();
+};
+canvas.onpointerdown = (e) => {
+  canvas.setPointerCapture(e.pointerId);
+  drag = {
+    x: e.clientX,
+    y: e.clientY,
+    a: cell(e),
+    mode: e.button === 2 ? "rotate" : e.button === 0 && type !== null ? "build" : "pan",
+  };
+};
+canvas.onpointermove = (e) => {
+  const b = cell(e);
+  if (drag && drag.mode !== "build") {
+    if (drag.mode === "rotate") {
+      world.angle -= (e.clientX - drag.x) * 0.007;
+      world.tilt = Math.max(0.28, Math.min(1.53, world.tilt + (e.clientY - drag.y) * 0.006));
+    } else world.center.add(world.point(drag.x, drag.y).sub(world.point(e.clientX, e.clientY)));
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    world.view();
+    world.preview.visible = false;
+    return;
+  }
+  if (type === null) return;
+  if (type === -1 && drag) {
+    let total = 0;
+    world.preview.visible = false;
+    const road = points(drag.a, b)
+      .filter((p) => state().map[p.z]?.[p.x] !== -1)
+      .map((p) => {
+        const ok = valid(p, -1) && total + cost(-1) <= state().money;
+        if (ok) total += cost(-1);
+        return { ...p, ok };
+      });
+    world.showRoute(road);
+    el("quote").hidden = false;
+    el("quote").textContent = "道路 " + total / cost(-1) + " マス　¥" + fmt(total);
+    return;
+  }
+  const p = world.preview,
+    a = drag && type > 0 ? drag.a : b;
+  const size = BUILDING_SIZES[type] ?? { width: 1, height: 1 };
+  p.visible = true;
+  p.scale.set(Math.abs(a.x - b.x) + size.width, 0.12, Math.abs(a.z - b.z) + size.height);
+  p.position.set((a.x + b.x + size.width - 1) / 2, 0.09, (a.z + b.z + size.height - 1) / 2);
+  p.material.color.set(valid(b, type) && type !== 0 ? 0x00ffa4 : 0xff473e);
+};
+canvas.onpointerup = (e) => {
+  if (drag?.mode === "build" && type !== null && !state().gameOver) build(drag.a, cell(e), type);
+  drag = undefined;
+  clearPreview();
+};
+canvas.onpointercancel = () => {
+  drag = undefined;
+  clearPreview();
+};
+canvas.onpointerleave = clearPreview;
+window.onkeydown = (e) => {
+  if (dialog.open || e.repeat) return;
+  if (e.key === "Escape") {
+    drag = undefined;
+    select(-1);
+  }
+  if (e.code === "Space") {
+    e.preventDefault();
+    setSpeed(state().paused ? speed : 0);
+  }
+  if (/^[1-8]$/.test(e.key)) select(Number(e.key) - 1);
+};
+window.onresize = () => world.resize();
+window.addEventListener("pagehide", () => city.save());
+let last = performance.now();
+function frame(now: number) {
+  const dt = Math.min((now - last) / 1000, 0.25);
+  last = now;
+  const delta = dialog.open || state().paused || state().gameOver ? 0 : dt * speed;
+  elapsed += delta;
+  if (!lightMode) day = (day + delta / 180) % 1;
+  if (elapsed >= 8 && !drag) {
+    elapsed -= 8;
+    const level = city.level;
+    city.tick();
+    if (level !== city.level) {
+      toast("都市レベル " + city.level + " に到達！");
+      select(active);
+    }
+    world.rebuild(city.engine);
+    hud();
+    if (state().month % 3 === 0 && !city.save()) toast("自動保存に失敗しました");
+    if (state().gameOver) menu();
+  }
+  world.draw(delta, day);
+  requestAnimationFrame(frame);
+}
+hud();
+if (state().gameOver) menu();
+requestAnimationFrame(frame);
