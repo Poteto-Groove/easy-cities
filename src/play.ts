@@ -1,7 +1,7 @@
 import "./play.css";
 import { City, LEVELS } from "./city";
 import { World, river } from "./world";
-import { BUILDING_SIZES, BUILD_COSTS, type MapSize } from "./constants";
+import { BUILDING_SIZES, BUILD_COSTS, isRoad, type MapSize } from "./constants";
 import { icon, art } from "./icons";
 
 const el = (id: string) => document.getElementById(id) as HTMLElement;
@@ -156,7 +156,7 @@ el("help").onclick = () =>
   modal(
     "街づくりガイド",
     `
-<h3>1　道路を延ばす</h3>道路を選び、既存の道路からドラッグします。川を横切ると橋になります。
+<h3>1　道路を延ばす</h3>道路を選び、既存の道路からドラッグします。川を横切ると橋になります。住宅が増えると、幹線から細街路が自動で伸びます（建設無料、維持費は月3円／マス）。住宅需要が低い間と前月が赤字のときは止まります。撤去した場所には敷き直しません。道路を選ぶと自動生成を切り替えられます。
 <h3>2　街区をつくる</h3>道路や建物の周囲に住宅が自然に建ちます。求人が働き手の約8割を下回ると住宅の新築と高層化は止まり、働き口を増やすと再開します。住宅の手動指定もできます。商業・業務・工業はドラッグで区域を指定すると自動で成長します。働き手が余ったら、求人の多い業務区を試しましょう。
 <h3>3　暮らしを支える</h3>公共施設から発電所と浄水場を設置。道路沿いの駅を道路でつなぐとバスが走ります。火災には消防署、病気には病院が役立ちます。
 <h3>4　黒字を維持する</h3>上の資金欄から税率と予算を調整します。資金がマイナスになると破産です。人口15,000人で空港が解放されます。
@@ -278,7 +278,16 @@ function select(index: number, chosen?: number) {
         (t) =>
           `<button data-pick="${t}" ${city.unlocked(t) ? "" : "disabled"} class="${t === type ? "on" : ""}">${facilities[t][0]}<small>${city.unlocked(t) ? "¥" + fmt(cost(t)) : fmt(city.unlockAt(t)) + "人"}</small></button>`,
       )
-      .join("") + btn("cancel", "解除");
+      .join("") +
+    (type === -1
+      ? `<button id="streets" aria-pressed="${city.autoStreets}" class="${city.autoStreets ? "on" : ""}" title="住宅の成長に合わせて細街路を自動で敷く">細街路の自動生成<small>${city.autoStreets ? "ON" : "OFF"}</small></button>`
+      : "") +
+    btn("cancel", "解除");
+  if (type === -1)
+    el("streets").onclick = () => {
+      city.autoStreets = !city.autoStreets;
+      select(index);
+    };
   el("cancel").onclick = () => select(-1);
   palette
     .querySelectorAll<HTMLElement>("[data-pick]")
@@ -397,7 +406,7 @@ canvas.onpointermove = (e) => {
     let total = 0;
     world.preview.visible = false;
     const road = points(drag.a, b)
-      .filter((p) => state().map[p.z]?.[p.x] !== -1)
+      .filter((p) => !isRoad(state().map[p.z]?.[p.x] ?? 0))
       .map((p) => {
         const ok = valid(p, -1) && total + cost(-1) <= state().money;
         if (ok) total += cost(-1);

@@ -1,4 +1,4 @@
-import { BUILDING_SIZES, TileType as T } from "./constants";
+import { BUILDING_SIZES, isRoad, TileType as T } from "./constants";
 
 /** Box dimensions are local. Rotate around local Z first, then world Y. */
 export type Box = (
@@ -33,7 +33,7 @@ export function building(
   box: Box,
   tree: (x: number, z: number, scale: number) => void,
 ): void {
-  if (type === T.ROAD || type === T.EMPTY) return;
+  if (isRoad(type) || type === T.EMPTY) return;
   const { width, height } = BUILDING_SIZES[type] ?? { width: 1, height: 1 };
   // Stable architectural variants, independent of the simulation RNG.
   let seed = Math.imul(x * 2, 73856093) ^ Math.imul(z * 2, 19349663);

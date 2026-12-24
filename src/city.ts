@@ -1,12 +1,15 @@
 import {
   BUILDING_SIZES,
+  DEMAND_MODEL,
   GROWTH_BALANCE,
   MAP_SIZES,
   TileType as T,
   type MapSize,
 } from "./constants";
 import { GameEngine, type GameState } from "./engine";
+import { mulberry32 } from "./rng";
 import { deserializeState, serializeState } from "./storage";
+import { planStreets } from "./streets";
 
 // v1 は求人を含む人口履歴を持つため、読み替えず別枠で保持する。
 const SAVE_KEY = "easy-cities-3d-v2";
@@ -86,6 +89,7 @@ export class City {
   readonly engine: GameEngine;
   tax = 10;
   budget = 100;
+  autoStreets = true;
   level = 1;
   achievements: string[] = [];
   history: Sample[] = [];
@@ -159,6 +163,8 @@ export class City {
     const taxFactor = this.tax / 10;
     this.engine.setGrowthRate(GROWTH_BALANCE.baseRate * budgetFactor * (1.8 - 0.8 * taxFactor));
     this.engine.updateInfrastructure();
+    // 沿道が住宅で埋まる前に、枝道の場所を確保する。
+    this.growStreets();
     this.engine.grow();
     const opening = s.money;
     this.engine.monthlyUpdate();
@@ -173,6 +179,23 @@ export class City {
     s.gameOver = !s.settings.sandbox && s.money < 0;
     s.paused = s.gameOver;
     this.record();
+  }
+
+  private growStreets(): void {
+    const { state, canDevelop, streetBlocks } = this.engine;
+    if (
+      !this.autoStreets ||
+      state.lastReport.net < 0 ||
+      state.residentialDemand < DEMAND_MODEL.minHousingGrowthDemand
+    )
+      return;
+    // 都市成長の乱数列を進めず、同じ地図と月なら同じ結果にする。
+    const cells = planStreets(
+      { map: state.map, allowed: canDevelop, blocked: streetBlocks },
+      mulberry32(state.month),
+    );
+    const n = state.gridSize;
+    for (const id of cells) state.map[Math.floor(id / n)][id % n] = T.LOCAL_ROAD;
   }
 
   private record(): void {
@@ -194,7 +217,7 @@ export class City {
   }
 
   save(): boolean {
-    const { tax, budget, level, achievements, history } = this;
+    const { tax, budget, autoStreets, level, achievements, history } = this;
     const state = this.engine.state;
     try {
       localStorage.setItem(
@@ -205,6 +228,8 @@ export class City {
           report: state.lastReport,
           tax,
           budget,
+          autoStreets,
+          streetBlocks: [...this.engine.streetBlocks],
           level,
           achievements,
           history,
@@ -255,6 +280,13 @@ export class City {
       }
       city.tax = tax;
       city.budget = budget;
+      // 項目のない旧データと不正値はOFF。既存の街を読み込んだだけで作り替えない。
+      city.autoStreets = data.autoStreets === true;
+      if (Array.isArray(data.streetBlocks)) {
+        const area = state.gridSize ** 2;
+        for (const id of data.streetBlocks)
+          if (Number.isInteger(id) && id >= 0 && id < area) city.engine.streetBlocks.add(id);
+      }
       city.level = level;
       city.achievements = achievements;
       city.history = history.slice(-60);
