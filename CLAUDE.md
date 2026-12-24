@@ -20,7 +20,7 @@ Claude は依頼されたゲーム機能の実装・テスト・修正を担当�
 | 道路・公共交通 | [交通仕様](docs/TRANSPORT.md)、[03 道路](docs/tasks/03-road-system.md) | [traffic.ts](src/traffic.ts)、[world.ts](src/world.ts)、[constants.ts](src/constants.ts) |
 | モデルの連携・レビュー | [制作ガイド](docs/MODELS.md)、[01 試作](docs/tasks/01-model-assets.md)、[02 ビューアー](docs/tasks/02-model-viewer.md) | [models.ts](src/models.ts)、[world.ts](src/world.ts) |
 
-旧2D版の `docs/GAMEPLAY.md`、`IMPROVEMENT_PLAN.md`、`.github/copilot-instructions.md` や `package.json` の旧名称・公開先は3D版の仕様判断に使わない。
+旧2D版の `docs/GAMEPLAY.md`、`IMPROVEMENT_PLAN.md` や `package.json` の旧名称・公開先は3D版の仕様判断に使わない。
 
 ## 実装で守ること
 
