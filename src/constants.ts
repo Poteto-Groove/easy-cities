@@ -57,6 +57,10 @@ export enum TileType {
   INDUSTRIAL_L2 = 22,
   INDUSTRIAL_L3 = 23,
   INDUSTRIAL_L4 = 24,
+  OFFICE_L1 = 31,
+  OFFICE_L2 = 32,
+  OFFICE_L3 = 33,
+  OFFICE_L4 = 34,
   // ランドマーク
   LANDMARK_STADIUM = -50,
   LANDMARK_AIRPORT = -51,
@@ -68,6 +72,7 @@ export type BuildingCategory =
   | "residential"
   | "commercial"
   | "industrial"
+  | "office"
   | "infrastructure"
   | "landmark"
   | "demolish";
@@ -81,6 +86,7 @@ export const BUILDING_TOOLS: Record<
   residential: { label: "住宅", icon: "🏠", color: "#4a90e2" },
   commercial: { label: "商業", icon: "🏢", color: "#7ed321" },
   industrial: { label: "工業", icon: "🏭", color: "#f5a623" },
+  office: { label: "業務", icon: "🏙️", color: "#395dc3" },
   infrastructure: { label: "インフラ", icon: "⚙️", color: "#bd10e0" },
   landmark: { label: "ランドマーク", icon: "🏛️", color: "#ff6b6b" },
   demolish: { label: "削除", icon: "💥", color: "#d0021b" },
@@ -127,6 +133,9 @@ export const POPULATION_TABLE: Record<number, number> = {
   [TileType.RESIDENTIAL_L2]: 50,
   [TileType.RESIDENTIAL_L3]: 200,
   [TileType.RESIDENTIAL_L4]: 500,
+};
+
+export const JOB_CAPACITY: Record<number, number> = {
   [TileType.COMMERCIAL_L1]: 5,
   [TileType.COMMERCIAL_L2]: 25,
   [TileType.COMMERCIAL_L3]: 100,
@@ -135,7 +144,15 @@ export const POPULATION_TABLE: Record<number, number> = {
   [TileType.INDUSTRIAL_L2]: 60,
   [TileType.INDUSTRIAL_L3]: 220,
   [TileType.INDUSTRIAL_L4]: 550,
+  [TileType.OFFICE_L1]: 20,
+  [TileType.OFFICE_L2]: 80,
+  [TileType.OFFICE_L3]: 250,
+  [TileType.OFFICE_L4]: 600,
 };
+
+export function isZone(tile: number): boolean {
+  return tile in POPULATION_TABLE || tile in JOB_CAPACITY;
+}
 
 // 建設コスト
 export const BUILD_COSTS: Record<string, number> = {
@@ -151,6 +168,7 @@ export const BUILD_COSTS: Record<string, number> = {
   residential: 0,
   commercial: 0,
   industrial: 0,
+  office: 0,
   landmark_stadium: 50000,
   landmark_airport: 80000,
 };
@@ -186,6 +204,10 @@ export const TAX_REVENUE: Record<number, number> = {
   [TileType.COMMERCIAL_L2]: 130, // 90 → 130
   [TileType.COMMERCIAL_L3]: 300, // 200 → 300
   [TileType.COMMERCIAL_L4]: 600, // 400 → 600
+  [TileType.OFFICE_L1]: 45,
+  [TileType.OFFICE_L2]: 130,
+  [TileType.OFFICE_L3]: 300,
+  [TileType.OFFICE_L4]: 600,
   [TileType.INDUSTRIAL_L1]: 40, // 25 → 40
   [TileType.INDUSTRIAL_L2]: 110, // 75 → 110
   [TileType.INDUSTRIAL_L3]: 270, // 180 → 270
@@ -370,10 +392,7 @@ export const INFRASTRUCTURE_REQUIREMENTS = {
 };
 
 // ==================== 需要モデル・成長バランス ====================
-// Step4リバランス: calculateDemands() をマップ面積非依存の「雇用バランスモデル」に
-// 全面書き換え。POPULATION_TABLE を「住宅=居住人口／商業・工業=雇用数」として読み、
-// 住宅人口のうち employmentRate の割合が働き手(workers)、商業+工業の人口合計が
-// 求人数(jobs)であるとみなし、workers と jobs の需給比から各需要を算出する。
+// 居住人口から算出した働き手と、各事業所の求人枠の比で需要を決める。
 export const DEMAND_MODEL = {
   employmentRate: 0.5, // 就業率（住宅人口のうち労働者の割合）
   neutralDemand: 50, // 均衡時（workers=jobs）の需要
@@ -381,7 +400,6 @@ export const DEMAND_MODEL = {
   growthMultSlope: 0.006, // 需要→成長倍率の傾き
   growthMultMin: 0.7,
   growthMultMax: 1.3,
-  spawnResidentialWeight: 2, // 新規スポーン抽選での住宅重み係数（住宅を優遇し無限ループ的な停滞を防ぐ）
 };
 
 // grow() の基礎成長率・波及/高層化の倍率を定数化（旧: engine.ts 内のマジックナンバー）。

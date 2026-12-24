@@ -78,6 +78,7 @@ function isOneOf<T extends string>(v: unknown, options: readonly T[]): v is T {
 const DIFFICULTIES = ["easy", "normal", "hard"] as const;
 const MAP_SIZE_KEYS: readonly MapSize[] = ["small", "medium", "large"];
 const BUILD_MODES: readonly BuildingCategory[] = [
+  "office",
   "road",
   "residential",
   "commercial",

@@ -654,6 +654,7 @@ export class UIManager {
 
   private getDescriptionForCategory(category: BuildingCategory): string {
     const descriptions: Record<BuildingCategory, string> = {
+      office: "働き手を受け入れるオフィスを建設します。",
       road: "道路を敷設します。移動とアクセスが可能になります。",
       residential: "住宅地を敷設します。人口が増加します。",
       commercial: "商業地を敷設します。雇用と収入が増加します。",
