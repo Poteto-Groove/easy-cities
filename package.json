@@ -1,8 +1,8 @@
 {
-  "name": "easy-cities-2d",
+  "name": "easy-cities",
   "version": "2.0.0",
   "private": true,
-  "description": "Cities Skylines風のブラウザ型都市建設シミュレーターゲーム。TypeScript + Vite で開発。タッチ対応。GitHub Pages で無料公開中。",
+  "description": "川沿いの街を育てるブラウザ向け3D都市経営ゲーム",
   "keywords": [
     "browser-game",
     "city-builder",
@@ -12,12 +12,12 @@
     "typescript",
     "vite"
   ],
-  "homepage": "https://warasugitewara.github.io/easy-cities-2d/",
-  "license": "MIT",
-  "author": "warasugitewara",
+  "homepage": "https://github.com/Poteto-Groove/easy-cities",
+  "license": "GPL-3.0-only",
+  "author": "Poteto-Groove Team",
   "repository": {
     "type": "git",
-    "url": "https://github.com/warasugitewara/easy-cities-2d.git"
+    "url": "https://github.com/Poteto-Groove/easy-cities.git"
   },
   "type": "module",
   "scripts": {

@@ -3,6 +3,8 @@ import { City, LEVELS } from "./city";
 import { World, river } from "./world";
 import { BUILDING_SIZES, BUILD_COSTS, isRoad, type MapSize } from "./constants";
 import { icon, art } from "./icons";
+import { createBulletin } from "./updates";
+import { showCredits, showUpdates } from "./about";
 
 const el = (id: string) => document.getElementById(id) as HTMLElement;
 const canvas = el("gameCanvas") as HTMLCanvasElement;
@@ -48,7 +50,7 @@ ${icon("smile")}<span>快適度<strong id="comfort"></strong></span></button>
 </header>
 <div id="mapkey" class="panel" hidden></div>
 <aside class="panel">${btn("home", "中心へ戻る")}${btn("rotate", "視点を回転")}${btn("plus", "拡大")}${btn("minus", "縮小")}</aside>
-<div id="notice" hidden></div>
+<div id="notice" role="status" hidden></div>
 <div id="quote" hidden></div>
 <footer>
 <div id="time" class="panel"><button id="day" title="昼夜の切替"></button><strong id="date"></strong>
@@ -57,7 +59,7 @@ ${icon("smile")}<span>快適度<strong id="comfort"></strong></span></button>
 <div id="demand" class="panel"><strong>都市の需要</strong><div>${["住宅", "商業", "業務", "工業"].map((a, i) => `<label>${a}<i><em id="bar${i}"></em></i></label>`).join("")}</div></div>
 </footer>
 <section id="palette" class="panel" hidden></section>
-<dialog id="modal"><div id="content"></div>${btn("close", "閉じる")}</dialog>`;
+<dialog id="modal" aria-labelledby="dialog-title"><div id="content"></div>${btn("close", "閉じる")}</dialog>`;
 const dialog = el("modal") as HTMLDialogElement;
 let speed = 1,
   day = 0.44,
@@ -96,7 +98,8 @@ function hud() {
   );
 }
 function modal(title: string, body: string) {
-  el("content").innerHTML = `<h2>${title}</h2>${body}`;
+  el("content").innerHTML = `<h2 id="dialog-title">${title}</h2>${body}`;
+  dialog.scrollTop = 0;
   if (!dialog.open) dialog.showModal();
 }
 function stats() {
@@ -175,6 +178,7 @@ function replace(next: City) {
   hud();
   dialog.close();
 }
+const bulletin = createBulletin();
 function menu() {
   modal(
     state().gameOver ? "破産しました" : "都市メニュー",
@@ -183,8 +187,25 @@ function menu() {
  <button id="save">今すぐ保存</button> <button id="load">保存から再開</button>
  <h3>新しい都市</h3><select id="size"><option value="small">小 64 × 64</option><option value="medium" selected>中 128 × 128</option><option value="large">大 256 × 256</option></select>
  <p><button id="starter">初期都市から</button> <button id="empty">更地から</button></p>
- <small>Easy Cities 3D　・　PCブラウザ版</small>`,
+ <div class="info-links">
+ <button id="updates">アップデート情報${bulletin.unread ? '<span class="new-tag">NEW</span>' : ""}</button>
+ <button id="credits">クレジット・ライセンス</button>
+ </div>
+ <small>Easy Cities 3D　·　Poteto-Groove Team</small>`,
   );
+  const size = el("size") as HTMLSelectElement;
+  const back = (id: string) => {
+    menu();
+    (el("size") as HTMLSelectElement).value = size.value;
+    el(id).focus();
+  };
+  el("updates").onclick = () => {
+    showUpdates(modal, bulletin.unread, () => back("updates"));
+    bulletin.markRead();
+    el("menu").classList.remove("has-news");
+    el("menu").setAttribute("aria-label", "都市メニュー");
+  };
+  el("credits").onclick = () => showCredits(modal, () => back("credits"));
   el("save").onclick = save;
   el("load").onclick = () => {
     const next = City.load();
@@ -475,5 +496,10 @@ function frame(now: number) {
   requestAnimationFrame(frame);
 }
 hud();
+if (bulletin.unread) {
+  el("menu").classList.add("has-news");
+  el("menu").setAttribute("aria-label", "都市メニュー・未読のアップデートあり");
+  if (!state().gameOver && bulletin.announce()) toast("都市メニューに新しいお知らせがあります");
+}
 if (state().gameOver) menu();
 requestAnimationFrame(frame);
