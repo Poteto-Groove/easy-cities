@@ -1,6 +1,7 @@
 import * as T from "three";
 import { building, type Box } from "./models";
 import { BUILDING_SIZES, isRoad, TileType } from "./constants";
+import { CommuteState, planCommute, type Commute } from "./commute";
 import type { GameEngine } from "./engine";
 import { Traffic } from "./traffic";
 
@@ -56,6 +57,8 @@ export class World {
   n = 128;
   traffic = new Traffic();
   layer = "通常";
+  /** 通勤レイヤーの表示中だけ、直近の地図で計算した結果を持つ。 */
+  commute: Commute | null = null;
   private staticGroup = new T.Group();
   private dynamicGroup = new T.Group();
   private glass = new Batch();
@@ -249,6 +252,8 @@ export class World {
     const s = engine.state,
       n = this.n;
     this.traffic.rebuild(engine);
+    this.commute =
+      this.layer === "通勤" ? planCommute({ map: s.map, allowed: engine.canDevelop }) : null;
     clear(this.staticGroup);
     const b = this.blocks.add;
     const box: Box = (...args) => {
@@ -278,7 +283,23 @@ export class World {
           building(tile, x + (w - 1) / 2, z + (h - 1) / 2, box, this.tree);
         }
         if (s.fireMap[z][x]) this.firs.add(x, 1.25, z, 0.78, 2, 0.78, "#ff4718");
-        if (this.layer !== "通常" && tile) {
+        if (this.commute) {
+          const state = this.commute.states[id];
+          if (state !== CommuteState.NONE)
+            this.glow.add(
+              x,
+              0.07,
+              z,
+              0.97,
+              0.05,
+              0.97,
+              state === CommuteState.NEAR
+                ? "#00e6a1"
+                : state === CommuteState.FAR
+                  ? "#ffba21"
+                  : "#f74639",
+            );
+        } else if (this.layer !== "通常" && tile) {
           const value =
             this.layer === "交通"
               ? (this.traffic.congestion.get(id) ?? 0)

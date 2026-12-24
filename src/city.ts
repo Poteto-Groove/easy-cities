@@ -6,6 +6,7 @@ import {
   TileType as T,
   type MapSize,
 } from "./constants";
+import { planCommute, type Commute } from "./commute";
 import { GameEngine, type GameState } from "./engine";
 import { mulberry32 } from "./rng";
 import { deserializeState, serializeState } from "./storage";
@@ -165,6 +166,7 @@ export class City {
     this.engine.updateInfrastructure();
     // 沿道が住宅で埋まる前に、枝道の場所を確保する。
     this.growStreets();
+    this.engine.housingFactors = this.commute().factors;
     this.engine.grow();
     const opening = s.money;
     this.engine.monthlyUpdate();
@@ -179,6 +181,12 @@ export class City {
     s.gameOver = !s.settings.sandbox && s.money < 0;
     s.paused = s.gameOver;
     this.record();
+  }
+
+  /** 現在の地図での通勤状況。都市の状態は変えない。 */
+  commute(): Commute {
+    const { state, canDevelop } = this.engine;
+    return planCommute({ map: state.map, allowed: canDevelop });
   }
 
   private growStreets(): void {
