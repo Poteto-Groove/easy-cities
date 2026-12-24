@@ -112,13 +112,16 @@ function stats() {
  <label>税率 <output id="taxVal">${city.tax}%</output><input type="range" id="tax" min="5" max="20" value="${city.tax}"></label>
  <label>公共予算 <output id="budgetVal">${city.budget}%</output><input type="range" id="budget" min="50" max="150" step="5" value="${city.budget}"></label>
  <small>増税すると税収が増え、発展が遅くなります。予算を増やすと発展が速まり、維持費が上がります。翌月から適用されます。</small>
- <p>電力 ${fmt(s.powerSupplyRate)}%　給水 ${fmt(s.waterSupplyRate)}%　公害 ${fmt(s.pollutionLevel)}%<br>治安 ${fmt(s.securityLevel)}　教育 ${fmt(s.educationLevel)}　医療 ${fmt(s.medicalLevel)}　バス ${world.traffic.busLines} 路線</p>`,
+ <p>翌月の快適度への影響　<output id="penalty">${-city.comfortPenalty}</output> ポイント</p>
+ <small>税率10%を超える1ポイントごとに快適度が1低下。公共予算100%を下回る5ポイントごとにさらに1低下します。</small>
+ <p>電力 ${Math.floor(s.powerSupplyRate)}%　給水 ${Math.floor(s.waterSupplyRate)}%　公害 ${fmt(s.pollutionLevel)}%<br>治安 ${fmt(s.securityLevel)}　教育 ${fmt(s.educationLevel)}　医療 ${fmt(s.medicalLevel)}　バス ${world.traffic.busLines} 路線</p>`,
   );
   for (const key of ["tax", "budget"] as const) {
     const input = el(key) as HTMLInputElement;
     input.oninput = () => {
       city[key] = input.valueAsNumber;
       el(key + "Val").textContent = input.value + "%";
+      el("penalty").textContent = String(-city.comfortPenalty);
     };
   }
 }
@@ -131,6 +134,14 @@ el("town").onclick = () => {
         (n, i) =>
           `<p>${city.level > i ? "✓" : "○"}　${fmt(n)}人　${["基本施設", "駅・病院", "競技場", "空港"][i]}</p>`,
       ).join("") +
+      "<h3>成長目標</h3>" +
+      city.goals.map((goal) => {
+        const done = city.achievements.includes(goal.name);
+        return `<p><strong>${done ? "✓ 達成　" : ""}${goal.name}</strong>
+          人口${fmt(goal.target)}人 ＋ ${goal.condition}
+          ${done ? "" : `<small>人口 ${fmt(state().population)} / ${fmt(goal.target)}人　${goal.progress}</small>
+          <progress aria-label="${goal.name}の人口目標" max="${goal.target}" value="${state().population}"></progress>`}</p>`;
+      }).join("") +
       "<h3>獲得した実績</h3><p id='awards'></p>",
   );
   el("awards").textContent = city.achievements.join(" ／ ") || "人口1,200人を目指しましょう";
@@ -430,11 +441,13 @@ function frame(now: number) {
   if (elapsed >= 8 && !drag) {
     elapsed -= 8;
     const level = city.level;
+    const previous = city.achievements.length;
     city.tick();
+    const earned = city.achievements.slice(previous);
     if (level !== city.level) {
-      toast("都市レベル " + city.level + " に到達！");
       select(active);
     }
+    if (earned.length) toast("実績達成　" + earned.join(" ／ "));
     world.rebuild(city.engine);
     hud();
     if (state().month % 3 === 0 && !city.save()) toast("自動保存に失敗しました");
