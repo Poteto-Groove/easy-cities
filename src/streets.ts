@@ -46,7 +46,7 @@ function trunkDistance(map: StreetSite["map"], reach: number): Int16Array {
  */
 export function planStreets({ map, allowed, blocked }: StreetSite, random: RNG): number[] {
   const n = map.length;
-  const { monthlyLimit, spacing, reach, housingRange, minHousing } = STREET_BALANCE;
+  const { monthlyLimit, spacing, reach, blockMargin, housingRange, minHousing } = STREET_BALANCE;
   const distance = trunkDistance(map, reach);
   const laid = new Set<number>();
   const inside = (x: number, z: number) => x >= 0 && z >= 0 && x < n && z < n;
@@ -72,12 +72,15 @@ export function planStreets({ map, allowed, blocked }: StreetSite, random: RNG):
         return null;
       cells.push(id);
     }
-    // 両脇に街区の幅を確保する。撤去した場所のすぐ隣にも敷かない。
-    for (let k = 1; k < spacing; k++) {
+    // 両脇に街区の幅を確保し、撤去した場所のすぐ隣も空ける。
+    // 先端の4マス目は横の道路と接続できるため、道路との間隔は見ない。
+    for (let k = 1; k <= cells.length; k++) {
       for (let side = 1 - spacing; side < spacing; side++) {
         const sx = x + dx * k + dz * side;
         const sz = z + dz * k + dx * side;
-        if (side && inside(sx, sz) && (road(sx, sz) || blocked.has(sz * n + sx))) return null;
+        if (!side || !inside(sx, sz)) continue;
+        if (k < spacing && road(sx, sz)) return null;
+        if (Math.abs(side) <= blockMargin && blocked.has(sz * n + sx)) return null;
       }
     }
     // 近くに並行する道路があれば、街区の幅をそろえる。
@@ -100,14 +103,15 @@ export function planStreets({ map, allowed, blocked }: StreetSite, random: RNG):
     return homes >= minHousing;
   };
 
+  const trunk = (x: number, z: number) => inside(x, z) && map[z][x] === TileType.ROAD;
   const candidates: [number, number, number, number][] = [];
   for (let z = 0; z < n; z++)
     for (let x = 0; x < n; x++) {
       const tile = map[z][x];
       if (!isRoad(tile) || (allowed && !allowed(x, z))) continue;
       for (const [dx, dz] of DIRECTIONS) {
-        // 幹線の終端は伸ばさない。幹線が進む方向はプレイヤーが決める。
-        if (tile === TileType.ROAD && !road(x + dz, z + dx) && !road(x - dz, z - dx)) continue;
+        // 幹線の終端は伸ばさない。横の細街路は交差点とみなさず、幹線同士の並びだけで判断する。
+        if (tile === TileType.ROAD && !trunk(x + dz, z + dx) && !trunk(x - dz, z - dx)) continue;
         if (survey(x, z, dx, dz) && settled(x, z)) candidates.push([x, z, dx, dz]);
       }
     }

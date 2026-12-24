@@ -29,12 +29,12 @@ function advance(map: number[][], months: number, options = {}) {
 }
 
 describe("細街路の生成", () => {
-  test("住宅のある幹線から月2本まで延び、同じ条件なら同じ結果で、元の地図は変えない", () => {
+  test("住宅のある幹線から月1本だけ延び、同じ条件なら同じ結果で、元の地図は変えない", () => {
     const map = suburb();
     const before = structuredClone(map);
     const cells = planStreets({ map, blocked: NONE }, mulberry32(1));
-    expect(cells).toHaveLength(8);
-    expect(new Set(cells).size).toBe(8);
+    expect(cells).toHaveLength(4);
+    expect(new Set(cells).size).toBe(4);
     expect(planStreets({ map, blocked: NONE }, mulberry32(1))).toEqual(cells);
     expect(map).toEqual(before);
 
@@ -76,6 +76,15 @@ describe("細街路の生成", () => {
     expect(map[20].slice(24, 28)).not.toContain(T.LOCAL_ROAD);
   });
 
+  test("幹線の終端に細街路がつながっていても、幹線の先へは延ばさない", () => {
+    const map = suburb();
+    map[20].fill(T.EMPTY, 24);
+    map[21].fill(T.RESIDENTIAL_L1, 20, 23);
+    for (let z = 21; z <= 24; z++) map[z][23] = T.LOCAL_ROAD;
+    for (let seed = 0; seed < 100; seed++)
+      expect(planStreets({ map, blocked: NONE }, mulberry32(seed))).not.toContain(id(24, 20));
+  });
+
   test("地図の端と開発できない場所では範囲外へ出ず、禁止マスを使わない", () => {
     const map = suburb();
     map[20].fill(T.EMPTY);
@@ -88,6 +97,16 @@ describe("細街路の生成", () => {
     for (const cell of added) expect(allowed(cell % N, Math.floor(cell / N))).toBe(true);
     expect(map).toHaveLength(N);
     expect(map.every((row) => row.length === N)).toBe(true);
+  });
+
+  test.each([18, 16])("撤去地点の両脇1マスだけを、先端のマスも含めて保護する（z=%i）", (z) => {
+    const map = suburb();
+    const columns = new Set<number>();
+    for (let seed = 0; seed < 100; seed++)
+      for (const cell of planStreets({ map, blocked: new Set([id(21, z)]) }, mulberry32(seed)))
+        if (cell < id(0, 20)) columns.add(cell % N);
+    // 起点になれる x=18〜22 のうち、撤去した x=21 と両脇を除く。
+    expect([...columns].sort()).toEqual([18, 19]);
   });
 
   test("撤去したマスとそのすぐ隣には敷かない", () => {
@@ -148,7 +167,7 @@ describe("都市への反映", () => {
     city.engine.state.residentialDemand = 40;
     city.engine.state.lastReport.net = 0;
     city.tick();
-    expect(count(city, T.LOCAL_ROAD)).toBe(8);
+    expect(count(city, T.LOCAL_ROAD)).toBe(4);
   });
 
   test("建設費は取らず、維持費は1マス月3円、幹線は10円のまま", () => {
@@ -162,7 +181,7 @@ describe("都市への反映", () => {
       return lastReport.maintenance;
     };
     expect(run(false)).toBe(300);
-    expect(run(true)).toBe(300 + 8 * 3);
+    expect(run(true)).toBe(300 + 4 * 3);
   });
 
   test("撤去した細街路は、保存と読み込みの後も同じ場所に戻らない", () => {
