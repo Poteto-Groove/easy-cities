@@ -486,6 +486,8 @@ export class GameEngine {
     const biasMap = this.ensureBiasMap();
     const boostMap = this.ensureBoostMap();
     const demandBonus = this.demandMult(this.state.residentialDemand);
+    // 求人不足で住宅需要が低い間は、住宅の自動の新築と高層化を止める（手動指定は続ける）。
+    const housingOpen = this.state.residentialDemand >= DEMAND_MODEL.minHousingGrowthDemand;
 
     for (let iter = 0; iter < iterations; iter++) {
       if (this.state.gameSpeed < 1 && this.rng() > probability) continue;
@@ -494,10 +496,11 @@ export class GameEngine {
         for (let x = 0; x < this.gridSize; x++) {
           // EMPTY かつ道路・用途地区のいずれにも隣接していないタイルは、新規建設・波及建設の
           // hasAdjacent 判定が必ず false になり、高層化も EMPTY では発火しないため、
-          // 以降の全分岐が不成立。this.rng() を一切消費せずスキップ可能（消費回数は不変）。
+          // 以降の全分岐が不成立。this.rng() を一切消費せずスキップ可能。
+          // 新築を止めている間の空き地も同様にスキップする。
           if (
             this.state.map[y][x] === TileType.EMPTY &&
-            !this.hasAdjacent(x, y, (t) => t === TileType.ROAD || isZone(t))
+            (!housingOpen || !this.hasAdjacent(x, y, (t) => t === TileType.ROAD || isZone(t)))
           ) {
             continue;
           }
@@ -548,6 +551,7 @@ export class GameEngine {
 
           // 高層化（最大Lv4）- 住宅のみ
           if (
+            housingOpen &&
             this.state.map[y][x] >= TileType.RESIDENTIAL_L1 &&
             this.state.map[y][x] < TileType.RESIDENTIAL_L4
           ) {
