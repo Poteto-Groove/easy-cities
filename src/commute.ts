@@ -9,7 +9,7 @@ import {
   TileType,
 } from "./constants";
 import type { Rail } from "./rail";
-import { railCommute, type RailRide, type Walk } from "./rail-commute";
+import { railCommute, type RailRide, type RailRoute, type Walk } from "./rail-commute";
 
 /** 住宅と空き地の通勤状況。値は Commute.states に入る。 */
 export enum CommuteState {
@@ -20,6 +20,7 @@ export enum CommuteState {
   NO_JOBS, // 通える時間内に職場がない（鉄道を含む）
   FULL, // 職場はあるが空きがない
   JAMMED, // 道路が空いていれば、空きのある職場に通える
+  CROWDED, // 鉄道に席があれば、空きのある職場に通える
 }
 
 /** 住宅側の道路から職場側の道路へ通う人数。マスは z * n + x。 */
@@ -30,8 +31,17 @@ export interface CommuteFlow {
   /** workers のうちバスに乗る人数。鉄道でなければ、残りは車で通う。 */
   riders: number;
   time: number;
-  /** 全員が鉄道で通う場合の路線と乗降駅。道路は通らない。 */
-  rail?: RailRide;
+  /** 全員が鉄道で通う場合の、乗車ごとの路線と乗降駅。道路は通らない。 */
+  rail?: RailRide[];
+}
+
+/** 隣り合う駅の間の、片方向の利用。 */
+export interface RailSection {
+  riders: number;
+  /** 求人に空きがあるのに、ここが満員で希望の経路に乗れなかった人数。1人につき最初の1か所だけ数える。 */
+  denied: number;
+  /** denied のうち、別の経路か職場で通えた人数。 */
+  rerouted: number;
 }
 
 export interface Commute {
@@ -50,9 +60,13 @@ export interface Commute {
   /** バスに乗る人数と、道路に接する駅の定員の合計。 */
   riders: number;
   seats: number;
-  /** 鉄道で通う人数と、路線の番号ごとの内訳。 */
+  /** 鉄道で通う人数と、そのうち乗り換える人数。 */
   railRiders: number;
+  transferRiders: number;
+  /** 路線の番号ごとの利用者。乗り換える人は、使った路線のそれぞれに1人ずつ数える。 */
   lineRiders: Map<number, number>;
+  /** 線路の番号ごとの利用。0は線路の from から to、1は逆向き。 */
+  railSections: Map<number, [RailSection, RailSection]>;
 }
 
 /** 通勤圏内の働き手の割合（%、切り捨て）。働き手がいなければ null。 */
@@ -76,16 +90,115 @@ const DIRECTIONS = [
   [0, 1],
 ] as const;
 
+/** 1つの道路から同じ行き先へ向かう人。refused は、最初に満員で乗れなかった鉄道の区間。 */
+export type Choice = {
+  home: number;
+  people: number;
+  refused: number;
+  job: number;
+  train: RailRoute | null;
+};
+
+/**
+ * 応募した人を、求人と鉄道の席に人数の比で割り当てる。taken は choices と同じ順の、決まった人数。
+ * ふだんは求人だけで分ける。それでも席が足りない区間があれば、そこを使う人と、
+ * その人たちと求人や席を取り合う人だけを、必要な枠のうちいちばん厳しい比率で分け直す。
+ */
+export function allot(
+  choices: readonly Choice[],
+  vacancyOf: (job: number) => number,
+  places: ArrayLike<number>,
+) {
+  /** 職場と、鉄道の区間ごとの応募人数。 */
+  const demand = new Map<number, number>();
+  const load = new Map<number, number>();
+  for (const { job, people, train } of choices) {
+    demand.set(job, (demand.get(job) ?? 0) + people);
+    if (train) for (const at of train.sections) load.set(at, (load.get(at) ?? 0) + people);
+  }
+  const queued = new Map<number, number>();
+  const seated = new Map<number, number>();
+  const taken = choices.map(({ job, people }) => {
+    const total = demand.get(job) ?? people;
+    const before = seated.get(job) ?? 0;
+    const line = (queued.get(job) ?? 0) + people;
+    // 累計を切り捨てた差を渡すと、1人単位でも合計が空きと一致する。
+    const after = Math.floor((line * Math.min(total, vacancyOf(job))) / total);
+    queued.set(job, line);
+    seated.set(job, after);
+    return after - before;
+  });
+  const result = { taken, demand, load };
+
+  const boarding = new Map<number, number>();
+  choices.forEach(({ train }, i) => {
+    if (train)
+      for (const at of train.sections) boarding.set(at, (boarding.get(at) ?? 0) + taken[i]);
+  });
+  const short = [...boarding].filter(([at, people]) => people > places[at]).map(([at]) => at);
+  if (!short.length) return result;
+  // 職場は負の番号にして、区間と同じ表で扱う。足りない枠だけが人どうしを結ぶ。
+  const users = new Map<number, number[]>();
+  const limits = choices.map(({ job, train }, i) => {
+    const keys = (train?.sections ?? []).filter((at) => (load.get(at) ?? 0) > places[at]);
+    if ((demand.get(job) ?? 0) > vacancyOf(job)) keys.push(-1 - job);
+    for (const key of keys) {
+      const list = users.get(key);
+      if (list) list.push(i);
+      else users.set(key, [i]);
+    }
+    return keys;
+  });
+  const reached = new Set<number>(short);
+  const group = new Set<number>();
+  for (const key of reached)
+    for (const i of users.get(key) ?? []) {
+      group.add(i);
+      for (const next of limits[i]) reached.add(next);
+    }
+
+  const left = new Map([...reached].map((at) => [at, at < 0 ? vacancyOf(-1 - at) : places[at]]));
+  const wanted = (at: number) => (at < 0 ? demand.get(-1 - at) : load.get(at)) ?? 1;
+  const rows = [...group].map((i) => {
+    const { people, home } = choices[i];
+    const keys = limits[i];
+    let [open, total] = [1, 1];
+    for (const at of keys) {
+      const room = left.get(at) ?? 0;
+      if (room * total < open * wanted(at)) [open, total] = [room, wanted(at)];
+    }
+    const seats = Math.floor((people * open) / total);
+    return { i, home, keys, seats, rest: ((people * open) % total) / total };
+  });
+  const take = (keys: readonly number[], people: number) => {
+    for (const at of keys) left.set(at, (left.get(at) ?? 0) - people);
+  };
+  for (const { keys, seats } of rows) take(keys, seats);
+  // 並びは住宅側の道路ごとに1行なので、番号だけで順が決まる。
+  rows.sort((a, b) => b.rest - a.rest || a.home - b.home);
+  for (const { i, keys, seats, rest } of rows) {
+    const extra = rest && keys.every((at) => (left.get(at) ?? 0) > 0) ? 1 : 0;
+    if (extra) take(keys, 1);
+    taken[i] = seats + extra;
+  }
+  return result;
+}
+
 export function planCommute({ map, allowed, rail }: CommuteSite): Commute {
   const n = map.length;
   const { near, far, trunkTime, localTime, farFactor, unreachableFactor } = COMMUTE_MODEL;
   const { trunkCapacity, localCapacity, busSeats, busReach } = COMMUTE_MODEL;
   const states = new Uint8Array(n * n);
   const factors = new Float32Array(n * n).fill(1);
-  const counts = Array<number>(7).fill(0);
+  const counts = Array<number>(8).fill(0);
   const levels = new Uint8Array(n * n);
   const jams = { trunk: 0, local: 0 };
   const lineRiders = new Map(rail?.lines.map(({ id }) => [id, 0]));
+  // 誰も乗らない線路も0人として返し、確定前の線路と区別できるようにする。
+  const unused = (): RailSection => ({ riders: 0, denied: 0, rerouted: 0 });
+  const railSections: Commute["railSections"] = new Map(
+    rail?.tracks.map(({ id }) => [id, [unused(), unused()]]),
+  );
   const inside = (x: number, z: number) => x >= 0 && z >= 0 && x < n && z < n;
 
   // 地図の大半は道路ではないため、道路だけに番号を振って計算する。番号はマス番号の昇順。
@@ -243,7 +356,9 @@ export function planCommute({ map, allowed, rail }: CommuteSite): Commute {
       riders: 0,
       seats: capacity,
       railRiders: 0,
+      transferRiders: 0,
       lineRiders,
+      railSections,
     };
 
   /** 渋滞の段階を固定して、全員の行き先と道路ごとの交通量を求める。 */
@@ -316,71 +431,84 @@ export function planCommute({ map, allowed, rail }: CommuteSite): Commute {
 
     for (const job of jobs.keys()) offer(job, 0, job, -1);
     spread();
-    const direct = trains?.();
+    const direct = trains?.search();
+    const places = new Int32Array((trains?.sections.length ?? 0) * 2).fill(RAIL_MODEL.seats);
+    // 区間ごとの、満員で乗れなかった人数と、そのうち別の経路で通えた人数。
+    const denied = new Map<number, { denied: number; rerouted: number }>();
     /** 道路より遅くない鉄道。同じ時間なら鉄道を選ぶ。 */
     const ride = (home: number) => {
       const found = direct?.find(home);
       return found && found.time <= time[home] ? found : null;
     };
     const reachable = target.map((job, road) => (job >= 0 || ride(road) ? 1 : 0));
+    /** まだ行き先のない人。refused は、最初に満員で乗れなかった鉄道の区間。 */
+    type Waiting = { home: number; people: number; refused: number };
     /** 空きのある職場が残る人の、いちばん近い行き先。道路と鉄道は同じ求人を取り合う。 */
-    const choose = (waiting: Iterable<readonly [number, number]>) => {
-      const choices = [];
-      for (const [home, people] of waiting) {
-        const train = ride(home);
+    const choose = (waiting: Iterable<Waiting>) => {
+      const choices: Choice[] = [];
+      for (const { home, people, refused } of waiting) {
+        const found = ride(home);
+        const train = found && direct ? direct.expand(found) : null;
         const job = train ? train.job : target[home];
-        if (job >= 0) choices.push({ home, people, job, train });
+        if (job >= 0) choices.push({ home, people, refused, job, train });
       }
       return choices;
     };
 
     let commuters = 0;
     // 最寄りの職場へ割り当て、あふれた人は空きのある次の職場へ回す。人数はすべて整数で扱う。
-    // あふれた職場は必ず満員になって候補から外れるため、繰り返しは職場側の道路の数までに終わる。
+    // 毎回、職場か鉄道の区間が1つは満員になって候補から外れるため、その数までに終わる。
     const vacancyOf = (job: number) => vacancies.get(job) ?? 0;
-    let pending = choose(people);
+    let pending = choose([...people].map(([home, people]) => ({ home, people, refused: -1 })));
     while (pending.length) {
-      const demand = new Map<number, number>();
-      for (const { job, people } of pending) demand.set(job, (demand.get(job) ?? 0) + people);
-      const closed = [...demand]
-        .filter(([job, people]) => people >= vacancyOf(job))
-        .map(([job]) => job);
-      const queued = new Map<number, number>();
-      const seated = new Map<number, number>();
-      const waiting: [number, number][] = [];
-      for (const { home, people, job, train } of pending) {
-        const total = demand.get(job) ?? people;
-        const before = seated.get(job) ?? 0;
-        const line = (queued.get(job) ?? 0) + people;
-        // 空きを人数の比で分ける。累計を切り捨てた差を渡すと、1人単位でも合計が空きと一致する。
-        const after = Math.floor((line * Math.min(total, vacancyOf(job))) / total);
-        queued.set(job, line);
-        seated.set(job, after);
-        const moved = after - before;
-        if (moved) {
-          const flow: CommuteFlow = {
-            home: roads[home],
-            job: roads[job],
-            workers: moved,
-            riders: 0,
-            time: train ? train.time : time[home],
-          };
-          flows.push(flow);
-          commuters += moved;
-          // 鉄道の人は駅まで歩き、車にもバスにも数えない。
-          if (train) flow.rail = { line: train.line, from: train.from, to: train.to };
-          else if (stopsAt[home].length && stopsAt[job].length) {
-            // 職場が満員になると via が書き換わるため、今の道順を控えておく。
-            const route: number[] = [];
-            for (let at = home; at >= 0; at = via[at]) route.push(at);
-            queue.push({ flow, home, job, route });
-          } else for (let at = home; at >= 0; at = via[at]) volume[at] += moved;
+      const { taken, demand, load } = allot(pending, vacancyOf, places);
+      const waiting: Waiting[] = [];
+      pending.forEach(({ home, job, train, refused }, i) => {
+        const moved = taken[i];
+        if (!moved) return;
+        const flow: CommuteFlow = {
+          home: roads[home],
+          job: roads[job],
+          workers: moved,
+          riders: 0,
+          time: train ? train.time : time[home],
+        };
+        flows.push(flow);
+        commuters += moved;
+        const record = denied.get(refused);
+        if (record) record.rerouted += moved;
+        // 鉄道の人は駅まで歩き、車にもバスにも数えない。
+        if (train) flow.rail = train.rides;
+        else if (stopsAt[home].length && stopsAt[job].length) {
+          // 職場が満員になると via が書き換わるため、今の道順を控えておく。
+          const route: number[] = [];
+          for (let at = home; at >= 0; at = via[at]) route.push(at);
+          queue.push({ flow, home, job, route });
+        } else for (let at = home; at >= 0; at = via[at]) volume[at] += moved;
+      });
+      pending.forEach(({ job, train }, i) => {
+        vacancies.set(job, vacancyOf(job) - taken[i]);
+        if (train) for (const at of train.sections) places[at] -= taken[i];
+      });
+      pending.forEach(({ home, people, job, train, refused }, i) => {
+        const rest = people - taken[i];
+        if (!rest) return;
+        // 同じ経路にまだ席があれば次の回に乗れる。求人も尽きていれば、求人の不足とする。
+        const crowded = vacancyOf(job) ? train?.sections.find((at) => !places[at]) : undefined;
+        const first = refused < 0 && crowded !== undefined;
+        if (first) {
+          const record = denied.get(crowded);
+          if (record) record.denied += rest;
+          else denied.set(crowded, { denied: rest, rerouted: 0 });
         }
-        if (people > moved) waiting.push([home, people - moved]);
-      }
-      for (const [job, people] of seated) vacancies.set(job, vacancyOf(job) - people);
+        waiting.push({ home, people: rest, refused: first ? crowded : refused });
+      });
+      const closed = [...demand.keys()].filter((job) => !vacancyOf(job));
       release(closed);
-      direct?.close(closed);
+      direct?.close(
+        closed,
+        [...load.keys()].filter((at) => !places[at]),
+      );
       pending = choose(waiting);
     }
     // 残った空きまでの時間にも、鉄道を入れる。
@@ -397,7 +525,13 @@ export function planCommute({ map, allowed, rail }: CommuteSite): Commute {
       }
       return riders;
     };
-    return { time, reachable, flows, commuters, volume, boardAll };
+    /** 鉄道に席があれば、空きのある職場に通える道路。 */
+    const crowded = () => {
+      if (!direct || !places.some((left) => !left)) return null;
+      direct.reopen();
+      return roads.map((_, road) => direct.find(road) !== null);
+    };
+    return { time, reachable, flows, commuters, volume, boardAll, places, denied, crowded };
   };
   /** 行き先を固定した車を、渋滞の段階を入れた最短の道に流して volume に足す。 */
   const detour = (
@@ -520,11 +654,23 @@ export function planCommute({ map, allowed, rail }: CommuteSite): Commute {
   }
   const { time, flows, commuters } = plan;
   let railRiders = 0;
+  let transferRiders = 0;
   for (const { rail, workers: people } of flows)
     if (rail) {
       railRiders += people;
-      lineRiders.set(rail.line, (lineRiders.get(rail.line) ?? 0) + people);
+      if (rail.length > 1) transferRiders += people;
+      for (const line of new Set(rail.map(({ line }) => line)))
+        lineRiders.set(line, (lineRiders.get(line) ?? 0) + people);
     }
+  trains?.sections.forEach(({ track, along }, i) => {
+    const [ahead, back] = [i * 2, i * 2 + 1].map((at) => ({
+      ...unused(),
+      riders: RAIL_MODEL.seats - plan.places[at],
+      ...plan.denied.get(at),
+    }));
+    railSections.set(track, along ? [ahead, back] : [back, ahead]);
+  });
+  const crowded = plan.crowded();
   roads.forEach((id, road) => {
     levels[id] = congestion[road];
     if (congestion[road] > 1) jams[trunk[road] ? "trunk" : "local"]++;
@@ -535,6 +681,7 @@ export function planCommute({ map, allowed, rail }: CommuteSite): Commute {
     if (time[road] <= near) return CommuteState.NEAR;
     if (time[road] <= far) return CommuteState.FAR;
     if (free.time[road] <= far) return CommuteState.JAMMED;
+    if (crowded?.[road]) return CommuteState.CROWDED;
     return free.reachable[road] ? CommuteState.FULL : CommuteState.NO_JOBS;
   };
   for (let z = 0; z < n; z++)
@@ -562,6 +709,8 @@ export function planCommute({ map, allowed, rail }: CommuteSite): Commute {
     riders,
     seats: capacity,
     railRiders,
+    transferRiders,
     lineRiders,
+    railSections,
   };
 }

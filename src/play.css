@@ -367,6 +367,20 @@ em {
 .rail-row > [data-drop] {
   flex: none;
 }
+.rail-usage {
+  display: grid;
+  gap: 2px;
+  color: #577081;
+  font-size: 12px;
+}
+.rail-usage:empty {
+  display: none;
+}
+.rail-usage [data-crowding="1"],
+.rail-usage [data-crowding="2"] {
+  color: var(--ink);
+  font-weight: 700;
+}
 #rail .rail-colors {
   flex-wrap: wrap;
 }
