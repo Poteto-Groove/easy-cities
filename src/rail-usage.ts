@@ -134,7 +134,10 @@ export function trialText(
   if (was && !now) notes.push("この路線の乗り残しは解消します。");
   else if (now) notes.push(`この路線では${fmt(now)}人が乗れません。`);
   else if (!gain && cost > 0) notes.push("余裕を増やす効果のみです。");
-  const peak = busiest(line, rail, after);
-  if (peak && crowding(peak.section) && !now) notes.push("混雑は続きます。");
+  const [crowded, crowds] = [before, after].map((commute) => {
+    const peak = busiest(line, rail, commute);
+    return peak !== null && crowding(peak.section) > 0;
+  });
+  if (crowds && !now) notes.push(crowded ? "混雑は続きます。" : "混雑が発生します。");
   return notes.join("");
 }
