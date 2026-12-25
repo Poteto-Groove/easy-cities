@@ -4,10 +4,7 @@ import {
   cutTrack,
   draftFaults,
   draftOf,
-  draftTaken,
-  extendDraft,
   NAME_LIMIT,
-  planTrack,
   quoteDraft,
   railSites,
   railUpkeep,
@@ -16,7 +13,6 @@ import {
   samePoint,
   stationAt,
   trackLength,
-  viaIndex,
   type Rail,
   type RailDraft,
   type RailFault,
@@ -24,6 +20,7 @@ import {
   type RailPoint,
   type RailSites,
 } from "./rail";
+import { attempt, change, openEditor, press, undo, type Cursor, type Editor } from "./rail-editor";
 import type { World } from "./world";
 
 type Host = {
@@ -37,21 +34,6 @@ type Host = {
   /** 地図か資金が変わったので、表示を作り直す。 */
   changed: () => void;
 };
-/** ひとつ戻す対象。地図上の入力と色・名前をまとめて戻す。 */
-type Step = { draft: RailDraft; pending: RailPoint[] };
-type Editor = Step & {
-  /** 編集を始めた時点の路線。途中で焼失などにより変わったら編集をやめる。 */
-  base: RailLine | null;
-  undo: Step[];
-  /** 始点側へ延ばすか。 */
-  head: boolean;
-  /** 次のクリックで経由点を置くか。 */
-  placing: boolean;
-  /** 経由点を編集中の区間と、移動中の経由点。 */
-  section: number | null;
-  moving: number | null;
-};
-
 const el = (id: string) => document.getElementById(id) as HTMLElement;
 const fmt = (n: number) => n.toLocaleString("ja-JP");
 const signed = (n: number) => (n < 0 ? "−" : "+") + "¥" + fmt(Math.abs(n));
@@ -71,7 +53,7 @@ export function createRailUi(host: Host) {
   const panel = el("rail");
   let open = false;
   let editor: Editor | null = null;
-  let cursor: { ground: RailPoint; station: RailPoint | null } | null = null;
+  let cursor: Cursor | null = null;
   let hovered = "";
   let cached: RailSites | null = null;
 
@@ -82,9 +64,9 @@ export function createRailUi(host: Host) {
     const names = new Set(rail().lines.map((l) => l.name));
     let number = 1;
     while (names.has(`${number}号線`)) number++;
-    editor = {
-      base: line,
-      draft: line
+    editor = openEditor(
+      line,
+      line
         ? draftOf(rail(), line)
         : {
             id: null,
@@ -93,13 +75,7 @@ export function createRailUi(host: Host) {
             stops: [],
             tracks: [],
           },
-      pending: [],
-      undo: [],
-      head: false,
-      placing: false,
-      section: null,
-      moving: null,
-    };
+    );
     render();
   }
   function close() {
@@ -116,47 +92,6 @@ export function createRailUi(host: Host) {
     cached = null;
     world.grid.visible = false;
     render();
-  }
-
-  /** 下書きを差し替え、直前の状態を残す。 */
-  function change(next: Partial<Step>) {
-    if (!editor) return;
-    const { draft, pending } = editor;
-    editor.undo.push({ draft, pending });
-    Object.assign(editor, next);
-  }
-
-  /** ポインターの位置に対する操作の結果。確定前の表示とクリックで同じものを使う。 */
-  function attempt(e: Editor, at: NonNullable<typeof cursor>) {
-    const { draft, pending, head, placing, section, moving } = e;
-    if (section !== null) {
-      if (!placing && moving === null) return null;
-      const track = draft.tracks[section];
-      const via = [...track.via];
-      if (moving === null) via.splice(viaIndex(track, at.ground), 0, at.ground);
-      else via[moving] = at.ground;
-      const result = rerouteDraft(rail(), sites(), draft, section, via);
-      return "fault" in result
-        ? { ...result, path: null }
-        : { ...result, pending, path: result.draft.tracks[section].path };
-    }
-    if (at.station) {
-      const result = extendDraft(rail(), sites(), draft, at.station, pending, head);
-      if ("fault" in result) return { ...result, path: null };
-      const { tracks } = result.draft;
-      return { ...result, pending: [], path: tracks[head ? 0 : tracks.length - 1]?.path ?? null };
-    }
-    if (!placing) return null;
-    const end = draft.stops[head ? 0 : draft.stops.length - 1];
-    if (!end) return null;
-    const { n, centers } = sites();
-    const taken = draftTaken(rail(), n, draft);
-    const id = at.ground.z * n + at.ground.x;
-    if (centers.has(id) || taken.has(id)) return { fault: "point" as const, path: null };
-    // 経由点までの仮の線。区間の線形は、次の駅を選んだときに全体で決める。
-    const plan = planTrack(sites(), [end, ...pending, at.ground], taken);
-    if ("fault" in plan) return { ...plan, path: null };
-    return { draft, pending: [...pending, at.ground], path: plan.path };
   }
 
   function draw() {
@@ -184,7 +119,7 @@ export function createRailUi(host: Host) {
       ),
       ...pending.map((at) => ({ at, color: PICK })),
     ];
-    const trial = cursor && attempt(editor, cursor);
+    const trial = cursor && attempt(editor, rail(), sites(), cursor);
     if (cursor && trial) {
       const failed = "fault" in trial;
       if (trial.path) tracks.push({ path: trial.path, color: FREE });
@@ -274,7 +209,7 @@ export function createRailUi(host: Host) {
   }
 
   function renderEditor(e: Editor) {
-    const { draft, pending, undo, head, placing, section, moving, base } = e;
+    const { draft, pending, head, placing, section, moving, base } = e;
     const quote = quoteDraft(rail(), draft);
     const chosen = section === null ? null : draft.tracks[section];
     const faults = draftFaults(rail(), sites(), draft);
@@ -298,7 +233,7 @@ export function createRailUi(host: Host) {
       }
       <button id="rail-place" class="${placing ? "on" : ""}" aria-pressed="${placing}" ${draft.stops.length ? "" : "disabled"}>経由点を追加${pending.length ? `（${pending.length}）` : ""}</button>
       <div class="rail-total"><span>駅数<b>${draft.stops.length}</b></span><span>総延長<b>${quote.length}マス</b></span><span>建設費<b>¥${fmt(quote.cost)}</b></span><span>月間維持費<b>${signed(quote.upkeepChange)}</b></span></div>
-      <div class="rail-row"><button id="rail-undo" ${undo.length ? "" : "disabled"}>ひとつ戻す</button><button id="rail-cancel">取消</button><button id="rail-ok" class="main">確定</button></div>
+      <div class="rail-row"><button id="rail-undo" ${e.undo.length ? "" : "disabled"}>ひとつ戻す</button><button id="rail-cancel">取消</button><button id="rail-ok" class="main">確定</button></div>
       ${base ? `<button id="rail-remove">路線を撤去</button>` : ""}`;
 
     const each = (key: string, action: (value: string) => void) =>
@@ -308,12 +243,12 @@ export function createRailUi(host: Host) {
     const name = el("rail-name") as HTMLInputElement;
     name.value = draft.name;
     name.onchange = () => {
-      change({ draft: { ...e.draft, name: name.value } });
+      change(e, { draft: { ...e.draft, name: name.value } });
       // ここで作り直すと、同時に押したボタンのクリックが失われる。
       (el("rail-undo") as HTMLButtonElement).disabled = false;
     };
     each("color", (color) => {
-      change({ draft: { ...e.draft, color } });
+      change(e, { draft: { ...e.draft, color } });
       render();
     });
     each("head", (value) => {
@@ -339,7 +274,7 @@ export function createRailUi(host: Host) {
       const via = e.draft.tracks[e.section].via.filter((_, i) => i !== Number(value));
       const result = rerouteDraft(rail(), sites(), e.draft, e.section, via);
       if ("fault" in result) return toast(MESSAGES[result.fault]);
-      change(result);
+      change(e, { draft: result.draft });
       e.moving = null;
       render();
     });
@@ -353,19 +288,12 @@ export function createRailUi(host: Host) {
       Object.assign(e, { placing: !e.placing, moving: null });
       render();
     };
-    el("rail-undo").onclick = undoStep;
+    el("rail-undo").onclick = () => {
+      if (undo(e)) render();
+    };
     el("rail-cancel").onclick = show;
     el("rail-ok").onclick = confirm;
     if (base) el("rail-remove").onclick = () => remove(e, null);
-  }
-
-  function undoStep() {
-    const last = editor?.undo.pop();
-    if (!editor || !last) return;
-    Object.assign(editor, last, { moving: null });
-    if (editor.section !== null && !editor.draft.tracks[editor.section]) editor.section = null;
-    if (editor.draft.stops.length < 2) editor.head = false;
-    render();
   }
 
   /** 焼失などで元の路線が変わっていれば、編集をやめる。 */
@@ -436,7 +364,7 @@ export function createRailUi(host: Host) {
   }
 
   /** 地表の位置と、高架駅が見えている位置の両方から駅を探す。 */
-  function locate(x: number, y: number): NonNullable<typeof cursor> {
+  function locate(x: number, y: number): Cursor {
     const ground = world.point(x, y);
     const deck = world.point(x, y, RAIL_MODEL.deckHeight);
     const above = stationAt(sites(), Math.round(deck.x), Math.round(deck.z));
@@ -477,15 +405,12 @@ export function createRailUi(host: Host) {
     click(x: number, y: number) {
       if (!editor || stale(editor)) return;
       cursor = locate(x, y);
-      const result = attempt(editor, cursor);
+      const result = press(editor, rail(), sites(), cursor);
       if (!result) {
         if (editor.section === null) toast(hint(editor));
         return;
       }
       if ("fault" in result) return toast(MESSAGES[result.fault]);
-      change({ draft: result.draft, pending: result.pending });
-      if (editor.section !== null) editor.moving = null;
-      else if (cursor.station) editor.placing = false;
       cursor = null;
       render();
     },
