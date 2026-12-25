@@ -73,8 +73,8 @@ export function railCommute(
   ].sort(ascending);
   const nodeAt = new Map(tiles.map((id, node) => [id, node]));
   const tracks = new Map(rail.tracks.map((track) => [track.id, track]));
-  /** 区間ごとの線路と、路線の順方向が線路の from から to へ向かうか。 */
-  const sections: { track: number; along: boolean }[] = [];
+  /** 区間ごとの線路と定員、路線の順方向が線路の from から to へ向かうか。 */
+  const sections: { track: number; along: boolean; seats: number }[] = [];
   /** 区間ごとの、路線の並び順。 */
   const owner: number[] = [];
   /** 駅ごとの、乗れる路線とその中での位置。 */
@@ -87,7 +87,8 @@ export function railCommute(
       const track = tracks.get(id);
       const { x, z } = line.stops[i];
       owner.push(order);
-      sections.push({ track: id, along: track?.from.x === x && track.from.z === z });
+      const { seats } = RAIL_MODEL.services[line.service];
+      sections.push({ track: id, along: track?.from.x === x && track.from.z === z, seats });
       return track ? trackLength(track) : Infinity;
     });
     return { id: line.id, stops, lengths, first };

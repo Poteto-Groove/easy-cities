@@ -37,6 +37,8 @@ export interface CommuteFlow {
 
 /** 隣り合う駅の間の、片方向の利用。 */
 export interface RailSection {
+  /** 路線の運行規模で決まる定員。 */
+  seats: number;
   riders: number;
   /** 求人に空きがあるのに、ここが満員で希望の経路に乗れなかった人数。1人につき最初の1か所だけ数える。 */
   denied: number;
@@ -195,10 +197,12 @@ export function planCommute({ map, allowed, rail }: CommuteSite): Commute {
   const jams = { trunk: 0, local: 0 };
   const lineRiders = new Map(rail?.lines.map(({ id }) => [id, 0]));
   // 誰も乗らない線路も0人として返し、確定前の線路と区別できるようにする。
-  const unused = (): RailSection => ({ riders: 0, denied: 0, rerouted: 0 });
-  const railSections: Commute["railSections"] = new Map(
-    rail?.tracks.map(({ id }) => [id, [unused(), unused()]]),
-  );
+  const unused = (seats: number): RailSection => ({ seats, riders: 0, denied: 0, rerouted: 0 });
+  const railSections: Commute["railSections"] = new Map();
+  for (const { tracks, service } of rail?.lines ?? []) {
+    const { seats } = RAIL_MODEL.services[service];
+    for (const id of tracks) railSections.set(id, [unused(seats), unused(seats)]);
+  }
   const inside = (x: number, z: number) => x >= 0 && z >= 0 && x < n && z < n;
 
   // 地図の大半は道路ではないため、道路だけに番号を振って計算する。番号はマス番号の昇順。
@@ -432,7 +436,7 @@ export function planCommute({ map, allowed, rail }: CommuteSite): Commute {
     for (const job of jobs.keys()) offer(job, 0, job, -1);
     spread();
     const direct = trains?.search();
-    const places = new Int32Array((trains?.sections.length ?? 0) * 2).fill(RAIL_MODEL.seats);
+    const places = Int32Array.from(trains?.sections.flatMap(({ seats }) => [seats, seats]) ?? []);
     // 区間ごとの、満員で乗れなかった人数と、そのうち別の経路で通えた人数。
     const denied = new Map<number, { denied: number; rerouted: number }>();
     /** 道路より遅くない鉄道。同じ時間なら鉄道を選ぶ。 */
@@ -662,10 +666,10 @@ export function planCommute({ map, allowed, rail }: CommuteSite): Commute {
       for (const line of new Set(rail.map(({ line }) => line)))
         lineRiders.set(line, (lineRiders.get(line) ?? 0) + people);
     }
-  trains?.sections.forEach(({ track, along }, i) => {
+  trains?.sections.forEach(({ track, along, seats }, i) => {
     const [ahead, back] = [i * 2, i * 2 + 1].map((at) => ({
-      ...unused(),
-      riders: RAIL_MODEL.seats - plan.places[at],
+      ...unused(seats),
+      riders: seats - plan.places[at],
       ...plan.denied.get(at),
     }));
     railSections.set(track, along ? [ahead, back] : [back, ahead]);

@@ -432,11 +432,11 @@ describe("保存と復元", () => {
     const bent = done(rerouteDraft(engine.rail, sites, draft, 0, [p(6, 9)])).draft;
     expect(city.buildRail(bent, quoteDraft(engine.rail, bent).cost)).toBeNull();
     expect(city.save()).toBe(true);
-    expect(saved().rail.version).toBe(1);
+    expect(saved().rail.version).toBe(2);
     const loaded = City.load();
     expect(loaded?.engine.rail).toEqual(engine.rail);
     expect(loaded?.engine.state.money).toBe(engine.state.money);
-    expect(loaded?.railIssues).toEqual({ tracks: 0, lines: 0 });
+    expect(loaded?.railIssues).toEqual({ tracks: 0, lines: 0, services: 0 });
   });
 
   test("鉄道の項目がない v2 は、路線なしで開く", () => {
@@ -455,7 +455,7 @@ describe("保存と復元", () => {
     expect(rail.lines.map((l) => l.stops)).toEqual([five.slice(0, 2), five.slice(2)]);
     expect(rail.lines.map((l) => l.id)).toEqual([1, 2]);
     expect(rail.tracks.map((t) => t.id)).toEqual([1, 3, 4]);
-    expect(dropped).toEqual({ tracks: 1, lines: 0 });
+    expect(dropped).toEqual({ tracks: 1, lines: 0, services: 0 });
   });
 
   test("番号の重複、参照切れ、共有、範囲外、駅の不在を区間ごとに外す", () => {
@@ -474,11 +474,15 @@ describe("保存と復元", () => {
     expect(load((r) => (r.lines[0].color = "red;x")).rail.lines[0].color).toBe(
       RAIL_MODEL.colors[0],
     );
-    expect(load((r) => (r.lines[0].stops = [])).dropped).toEqual({ tracks: 0, lines: 1 });
+    expect(load((r) => (r.lines[0].stops = [])).dropped).toEqual({
+      tracks: 0,
+      lines: 1,
+      services: 0,
+    });
     // 同じ番号の路線と、同じ線路を使う路線。
     const twin = load((r) => r.lines.push({ ...r.lines[0] }));
     expect(twin.rail.lines).toHaveLength(1);
-    expect(twin.dropped).toEqual({ tracks: 4, lines: 1 });
+    expect(twin.dropped).toEqual({ tracks: 4, lines: 1, services: 0 });
     // 次の番号が壊れていても、使用済みの番号は避ける。
     const reset = load((r) => Object.assign(r, { nextTrack: 0, nextLine: "x" })).rail;
     expect([reset.nextTrack, reset.nextLine]).toEqual([5, 2]);
@@ -489,7 +493,7 @@ describe("保存と復元", () => {
   test("未知の版は編集を止め、元のまま保存し直す", () => {
     const saved = stubStorage();
     cityWith(fiveMap()).save();
-    const future = { version: 2, network: { nodes: [1, 2, 3] } };
+    const future = { version: 3, network: { nodes: [1, 2, 3] } };
     const read = stubStorage({ ...saved(), rail: future });
     const city = City.load();
     expect(city?.railLocked).toBe(true);

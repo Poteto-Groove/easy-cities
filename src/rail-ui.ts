@@ -1,9 +1,10 @@
-import type { City } from "./city";
+import type { City, ServiceTrial } from "./city";
 import { RAIL_MODEL } from "./constants";
 import {
   cutTrack,
   draftFaults,
   draftOf,
+  lineUpkeep,
   NAME_LIMIT,
   quoteDraft,
   railSites,
@@ -21,7 +22,18 @@ import {
   type RailSites,
 } from "./rail";
 import { attempt, change, openEditor, press, undo, type Cursor, type Editor } from "./rail-editor";
-import { busiest, CROWDING, crowding, deniedText, sectionUsage, usageText } from "./rail-usage";
+import {
+  busiest,
+  CROWDING,
+  crowding,
+  deniedText,
+  lineAdvice,
+  lineDenied,
+  sectionUsage,
+  trialText,
+  usageText,
+  worsened,
+} from "./rail-usage";
 import type { World } from "./world";
 
 type Host = {
@@ -211,10 +223,11 @@ export function createRailUi(host: Host) {
     const { lines } = rail();
     const enough = sites().stations.length >= RAIL_MODEL.minStations;
     const locked = city().railLocked;
-    const { tracks, lines: lost } = city().railIssues;
+    const { tracks, lines: lost, services } = city().railIssues;
     panel.innerHTML = `<h2>鉄道路線</h2><p class="rail-note">${NOTE}</p>
       ${locked ? `<p class="rail-alert">この鉄道データは新しい版で作られたため、編集できません。元のデータは残しています。</p>` : ""}
       ${tracks || lost ? `<p class="rail-alert">保存データを直しました。切断した区間 ${tracks}、除外した路線 ${lost}</p>` : ""}
+      ${services ? `<p class="rail-alert">運行規模を読み取れない${services}路線を、標準に戻しました</p>` : ""}
       ${
         locked
           ? ""
@@ -224,7 +237,7 @@ export function createRailUi(host: Host) {
       }
       <div id="rail-lines"></div>
       ${world.commute?.transferRiders ? `<small>乗り換える人は使う路線ごとに数えるため、合計は鉄道で通う${fmt(world.commute.railRiders)}人より多くなります</small>` : ""}
-      <small>建設 ¥${fmt(RAIL_MODEL.buildCost)}／マス　維持費 月¥${fmt(RAIL_MODEL.upkeep)}／マス<br>全路線の維持費 月¥${fmt(railUpkeep(rail()))}（公共予算100%）</small>
+      <small>建設 ¥${fmt(RAIL_MODEL.buildCost)}／マス　維持費 月¥${fmt(RAIL_MODEL.upkeep)}／マス（増発で加算）<br>全路線の維持費 月¥${fmt(railUpkeep(rail()))}（公共予算100%）</small>
       <button id="rail-close">閉じる</button>`;
     // 路線名はプレイヤーの入力なので、HTMLとして扱わない。
     for (const line of lines) {
@@ -234,13 +247,20 @@ export function createRailUi(host: Host) {
       button.style.setProperty("--line", line.color);
       const detail = document.createElement("small");
       const riders = world.commute?.lineRiders.get(line.id) ?? 0;
-      detail.textContent = `${line.stops.length}駅・${length}マス・通勤 ${fmt(riders)}人`;
+      const { name, seats } = RAIL_MODEL.services[line.service];
+      detail.textContent = `${line.stops.length}駅・${length}マス・${name} ${fmt(seats)}人・通勤 ${fmt(riders)}人`;
       const peak = world.commute && busiest(line, rail(), world.commute);
       if (peak)
         detail.append(
           document.createElement("br"),
           `最も混む駅${peak.from} → 駅${peak.to}　${usageText(peak.section)}`,
         );
+      const advice = world.commute && lineAdvice(line, rail(), world.commute);
+      if (advice) {
+        const note = document.createElement("strong");
+        note.textContent = advice;
+        detail.append(note);
+      }
       button.append(line.name, detail);
       button.onclick = () => start(line);
       el("rail-lines").append(button);
@@ -274,7 +294,7 @@ export function createRailUi(host: Host) {
              ${chosen.via.map((_, i) => `<div class="rail-row"><span>経由点${i + 1}</span><button data-move="${i}" class="${moving === i ? "on" : ""}">移動</button><button data-drop="${i}">削除</button></div>`).join("")}`
           : `${draft.stops.length > 1 ? `<div class="rail-row"><span>延ばす側</span><button data-head="1" class="${head ? "on" : ""}">始点側</button><button data-head="" class="${head ? "" : "on"}">終点側</button></div>` : ""}
              ${draft.tracks.map((t, i) => `<div class="rail-row"><button data-section="${i}">区間${i + 1}<small>駅${i + 1} – 駅${i + 2}・${trackLength(t)}マス</small></button>${base ? `<button data-cut="${i}">撤去</button>` : ""}</div>${base ? `<div class="rail-usage" data-usage="${i}"></div>` : ""}`).join("")}
-             ${base ? `<small>地図の矢印　${CROWDING.map(({ name }, i) => `${"›".repeat(i + 1)} ${name}`).join("　")}<br>定員は駅間ごとに片方向 月${fmt(RAIL_MODEL.seats)}人。人数は確定済みの路線のものです</small>` : ""}`
+             ${base ? `<small>地図の矢印　${CROWDING.map(({ name }, i) => `${"›".repeat(i + 1)} ${name}`).join("　")}<br>定員は駅間ごとに片方向 月${fmt(RAIL_MODEL.services[base.service].seats)}人（${RAIL_MODEL.services[base.service].name}）。人数は確定済みの路線のものです</small><button id="rail-service">運行設定<small>増発・減便</small></button>` : ""}`
       }
       <button id="rail-place" class="${placing ? "on" : ""}" aria-pressed="${placing}" ${draft.stops.length ? "" : "disabled"}>経由点を追加${pending.length ? `（${pending.length}）` : ""}</button>
       <div class="rail-total"><span>駅数<b>${draft.stops.length}</b></span><span>総延長<b>${quote.length}マス</b></span><span>建設費<b>¥${fmt(quote.cost)}</b></span><span>月間維持費<b>${signed(quote.upkeepChange)}</b></span></div>
@@ -340,6 +360,7 @@ export function createRailUi(host: Host) {
     el("rail-cancel").onclick = show;
     el("rail-ok").onclick = confirm;
     if (base) el("rail-remove").onclick = () => remove(e, null);
+    if (base && !chosen) el("rail-service").onclick = () => serve(e);
   }
 
   /** 焼失などで元の路線が変わっていれば、編集をやめる。 */
@@ -407,6 +428,95 @@ export function createRailUi(host: Host) {
       host.changed();
       show();
     };
+  }
+
+  /** 運行規模を選び、確定前に今の街での効果と費用を比べる。開いている間は月が進まない。 */
+  function serve(e: Editor) {
+    if (!e.base || stale(e)) return;
+    if (e.undo.length || e.pending.length) return toast("先に変更を確定するか、取り消してください");
+    const line = e.base;
+    const now = world.commute ?? city().commute();
+    const cost = (service: number) =>
+      Math.round((lineUpkeep(rail(), line, service) * city().budget) / 100);
+    const peakOf = (commute: typeof now) => {
+      const peak = busiest(line, rail(), commute);
+      return peak
+        ? `駅${peak.from} → 駅${peak.to}　${usageText(peak.section)}`
+        : "利用者はいません";
+    };
+    let trial: ServiceTrial | null = null;
+    const choose = (service: number) => {
+      trial = service === line.service ? null : city().tryService(line, service);
+      const after = trial?.commute ?? null;
+      const { services } = RAIL_MODEL;
+      host.modal(
+        "運行設定",
+        `<p id="service-line"></p>
+        <div class="service-options" role="group" aria-label="運行規模">${services
+          .map(
+            ({ name, seats }, i) =>
+              `<button data-service="${i}" aria-pressed="${i === service}" class="${i === service ? "on" : ""}">${name}${i === line.service ? "（現在）" : ""}<small>定員 ${fmt(seats)}人<br>月¥${fmt(cost(i))}</small></button>`,
+          )
+          .join("")}</div>
+        <table class="service-table"><thead><tr><th></th><th>現在</th>${after ? "<th>変更後の試算</th>" : ""}</tr></thead><tbody>${[
+          ["路線の月額", (_: typeof now, i: number) => `¥${fmt(cost(i))}`] as const,
+          ["最も混む駅間", (c: typeof now) => peakOf(c)] as const,
+          ["この路線で乗れない人", (c: typeof now) => `${fmt(lineDenied(line, c))}人`] as const,
+          ["街全体で通勤できる人", (c: typeof now) => `${fmt(c.commuters)}人`] as const,
+        ]
+          .map(
+            ([label, text]) =>
+              `<tr><th>${label}</th><td>${text(now, line.service)}</td>${after ? `<td>${text(after, service)}</td>` : ""}</tr>`,
+          )
+          .join("")}</tbody></table>
+        <p id="service-effect" aria-live="polite"></p><ul id="service-worse"></ul>
+        <small>定員は駅間ごとに片方向の1か月分です。月額は公共予算${city().budget}%での額で、次の決算から変わります。初期費用はかかりません。道路の維持費や税収の変化は含みません。</small>
+        <p class="service-actions"><button id="service-ok" class="main" ${after ? "" : "disabled"}>変更を確定</button> <button id="service-no">取消</button></p>`,
+      );
+      // 路線名はプレイヤーの入力なので、HTMLとして扱わない。
+      el("service-line").textContent = line.name;
+      el("service-effect").textContent = after
+        ? trialText(line, rail(), now, after, cost(service) - cost(line.service))
+        : "運行規模を選ぶと、変更後の人数を試算します。";
+      const list = el("service-worse");
+      const worse = after ? worsened(rail(), now, after) : [];
+      for (const { line: at, from, to, section, more } of worse.slice(0, 3)) {
+        const item = document.createElement("li");
+        item.textContent = `${at.name}　駅${from} → 駅${to}が満員（${fmt(section.riders)}人）${more > 0 ? `　乗れない人 +${fmt(more)}人` : ""}`;
+        list.append(item);
+      }
+      if (worse.length > 3) {
+        const item = document.createElement("li");
+        item.textContent = `ほかに${fmt(worse.length - 3)}か所`;
+        list.append(item);
+      }
+      list.hidden = !worse.length;
+      document
+        .querySelectorAll<HTMLElement>("[data-service]")
+        .forEach((b) => (b.onclick = () => choose(Number(b.dataset.service))));
+      el("service-no").onclick = host.closeModal;
+      el("service-ok").onclick = () => {
+        if (!trial) return;
+        const refusal = city().setService(trial);
+        host.closeModal();
+        if (refusal) {
+          toast(
+            refusal === "locked"
+              ? "今は鉄道を編集できません"
+              : "街の状況が変わりました。もう一度、運行設定を開いてください",
+          );
+          return show();
+        }
+        toast(`${line.name}を${services[service].name}運行にしました`);
+        host.changed();
+        const updated = rail().lines.find(({ id }) => id === line.id);
+        if (updated) start(updated);
+        else show();
+      };
+    };
+    // 乗れない人がいる路線は、1段階上の効果から見せる。
+    const next = line.service + 1;
+    choose(lineDenied(line, now) && next < RAIL_MODEL.services.length ? next : line.service);
   }
 
   /** 地表の位置と、高架駅が見えている位置の両方から駅を探す。 */

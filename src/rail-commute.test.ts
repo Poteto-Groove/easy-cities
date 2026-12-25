@@ -29,6 +29,7 @@ function connect(rail: Rail, ...paths: RailPoint[][]): Rail {
     color: RAIL_MODEL.colors[0],
     stops: [paths[0][0], ...tracks.map(({ to }) => to)],
     tracks: tracks.map((track) => track.id),
+    service: 0,
   };
   return {
     nextTrack: rail.nextTrack + tracks.length,
@@ -70,12 +71,12 @@ function checkTotals(result: Commute, network?: Rail) {
   expect(cars + result.riders + result.railRiders).toBe(result.commuters);
   expect(result.transferRiders).toBe(transfers);
   for (const [track, ways] of result.railSections)
-    ways.forEach(({ riders, denied, rerouted }, way) => {
+    ways.forEach(({ seats, riders, denied, rerouted }, way) => {
       const at = network?.tracks.find((t) => t.id === track)?.[way ? "to" : "from"];
       if (at) expect(riders).toBe(passed.get(`${track}:${id(at.x, at.z)}`) ?? 0);
-      expect(riders).toBeLessThanOrEqual(RAIL_MODEL.seats);
+      expect(riders).toBeLessThanOrEqual(seats);
       expect(rerouted).toBeLessThanOrEqual(denied);
-      if (denied) expect(riders).toBe(RAIL_MODEL.seats);
+      if (denied) expect(riders).toBe(seats);
     });
   for (const [line, people] of result.lineRiders) expect(byLine.get(line) ?? 0).toBe(people);
   expect(result.commuters).toBeLessThanOrEqual(result.workers);
@@ -421,8 +422,8 @@ describe("定員", () => {
     const one = plan(map, rail);
     expect([one.commuters, one.railRiders]).toEqual([800, 800]);
     expect(one.railSections.get(1)).toEqual([
-      { riders: 800, denied: 200, rerouted: 0 },
-      { riders: 0, denied: 0, rerouted: 0 },
+      { seats: 800, riders: 800, denied: 200, rerouted: 0 },
+      { seats: 800, riders: 0, denied: 0, rerouted: 0 },
     ]);
     expect(one.states[id(8, 5)]).toBe(S.CROWDED);
     town(map, A, four, [tower, tower]);
@@ -445,7 +446,7 @@ describe("定員", () => {
     station(map, C);
     const rail = connect(emptyRail(), [A, B], [B, C]);
     const result = plan(map, rail);
-    const none = { riders: 0, denied: 0, rerouted: 0 };
+    const none = { seats: 800, riders: 0, denied: 0, rerouted: 0 };
     expect([...result.railSections]).toEqual([
       [1, [none, none]],
       [2, [none, none]],
@@ -462,8 +463,8 @@ describe("定員", () => {
     const result = plan(map, connect(emptyRail(), [A, B], [B, C]));
     expect(result.lineRiders.get(1)).toBe(1100);
     expect([1, 2].map((track) => result.railSections.get(track)?.[0])).toEqual([
-      { riders: 800, denied: 0, rerouted: 0 },
-      { riders: 800, denied: 0, rerouted: 0 },
+      { seats: 800, riders: 800, denied: 0, rerouted: 0 },
+      { seats: 800, riders: 800, denied: 0, rerouted: 0 },
     ]);
   });
 
@@ -477,7 +478,12 @@ describe("定員", () => {
     ] as const) {
       town(map, B, [], [...works]);
       const result = plan(map, rail);
-      expect(result.railSections.get(1)?.[0]).toEqual({ riders, denied: 0, rerouted: 0 });
+      expect(result.railSections.get(1)?.[0]).toEqual({
+        seats: 800,
+        riders,
+        denied: 0,
+        rerouted: 0,
+      });
       // 席を増やしても通える求人がないので、鉄道の満員とはしない。
       expect(result.states[id(8, 5)]).toBe(S.FULL);
     }
@@ -505,7 +511,12 @@ describe("定員", () => {
     town(map, A, four);
     const full = plan(map, direct(8));
     expect([full.railRiders, full.transferRiders]).toEqual([1000, 200]);
-    expect(full.railSections.get(4)?.[0]).toEqual({ riders: 800, denied: 200, rerouted: 200 });
+    expect(full.railSections.get(4)?.[0]).toEqual({
+      seats: 800,
+      riders: 800,
+      denied: 200,
+      rerouted: 200,
+    });
     expect(full.states[id(8, 5)]).toBe(S.FAR);
   });
 
@@ -527,7 +538,12 @@ describe("定員", () => {
     const near = connect(emptyRail(), [p(10, 25), p(10, 10)]);
     const result = plan(map, connect(near, [p(10, 25), p(10, 45)]));
     expect([...result.lineRiders.values()]).toEqual([800, 200]);
-    expect(result.railSections.get(1)?.[0]).toEqual({ riders: 800, denied: 200, rerouted: 200 });
+    expect(result.railSections.get(1)?.[0]).toEqual({
+      seats: 800,
+      riders: 800,
+      denied: 200,
+      rerouted: 200,
+    });
   });
 
   test("乗れなかった人は道路でバスと車に分かれ、渋滞にも入る", () => {
@@ -541,7 +557,12 @@ describe("定員", () => {
     };
     const some = street(5);
     expect([some.railRiders, some.riders, some.commuters]).toEqual([800, 200, 1250]);
-    expect(some.railSections.get(1)?.[0]).toEqual({ riders: 800, denied: 450, rerouted: 450 });
+    expect(some.railSections.get(1)?.[0]).toEqual({
+      seats: 800,
+      riders: 800,
+      denied: 450,
+      rerouted: 450,
+    });
     expect(some.levels[id(9, 20)]).toBe(1);
     expect(street(8).levels[id(9, 20)]).toBeGreaterThan(1);
   });

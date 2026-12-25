@@ -17,9 +17,12 @@ import {
   railSites,
   railUpkeep,
   readRail,
+  setService,
   writeRail,
   type RailDraft,
+  type Rail,
   type RailFault,
+  type RailLine,
   type RailLoad,
 } from "./rail";
 import { mulberry32 } from "./rng";
@@ -33,6 +36,16 @@ export const LEVELS = [0, 1200, 5000, 15000] as const;
 export type RailRefusal =
   | { reason: "incomplete" | "name" | "locked" | "gone" | "cost" | "money" }
   | { reason: "fault"; index: number; fault: RailFault };
+/** 運行規模を変えた場合の試算と、その前提。前提が変われば確定できない。 */
+export type ServiceTrial = {
+  rail: Rail;
+  line: RailLine;
+  service: number;
+  month: number;
+  map: string;
+  budget: number;
+  commute: Commute;
+};
 type Sample = Pick<GameState, "population" | "money"> & { net: number };
 
 // 座標は街の中央を原点とする。施設の指定位置は敷地の左上。
@@ -113,7 +126,7 @@ export class City {
   achievements: string[] = [];
   history: Sample[] = [];
   /** 読み込んだ鉄道データのうち、直せなかった部分。 */
-  railIssues: RailLoad["dropped"] = { tracks: 0, lines: 0 };
+  railIssues: RailLoad["dropped"] = { tracks: 0, lines: 0, services: 0 };
   /** この版では読めない鉄道データ。残したまま保存し、鉄道の編集を止める。 */
   private foreignRail: unknown = undefined;
 
@@ -236,9 +249,43 @@ export class City {
     return null;
   }
 
+  /** 運行規模を変えた場合の通勤状況。確定するまで都市は変えない。 */
+  tryService(line: RailLine, service: number): ServiceTrial {
+    const { rail, state } = this.engine;
+    const { month } = state;
+    const map = state.map.join();
+    const commute = this.commute(setService(rail, line.id, service));
+    return { rail, line, service, month, map, budget: this.budget, commute };
+  }
+
+  /** 試算したときから都市が変わっていなければ、運行規模を反映する。費用は次の決算から。 */
+  setService({
+    rail,
+    line,
+    service,
+    month,
+    map,
+    budget,
+  }: ServiceTrial): "locked" | "changed" | null {
+    const { engine } = this;
+    const { state } = engine;
+    if (this.railLocked || state.gameOver) return "locked";
+    // 路線の変更は必ず rail を差し替えるため、同じ物なら路線も元の設定も変わっていない。
+    if (
+      rail !== engine.rail ||
+      !rail.lines.includes(line) ||
+      month !== state.month ||
+      budget !== this.budget ||
+      map !== state.map.join()
+    )
+      return "changed";
+    engine.rail = setService(rail, line.id, service);
+    return null;
+  }
+
   /** 現在の地図での通勤状況。都市の状態は変えない。 */
-  commute(): Commute {
-    const { state, canDevelop, rail } = this.engine;
+  commute(rail = this.engine.rail): Commute {
+    const { state, canDevelop } = this.engine;
     return planCommute({ map: state.map, allowed: canDevelop, rail });
   }
 
