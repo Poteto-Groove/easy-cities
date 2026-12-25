@@ -121,12 +121,27 @@ export function planCommute({ map, allowed }: CommuteSite): Commute {
     if (people) homes.set(road, (homes.get(road) ?? 0) + people);
     if (capacity) jobs.set(road, (jobs.get(road) ?? 0) + capacity);
   }
-  // 端数を職場ごとに捨てず、累計を切り捨てた差を渡して、市全体の合計を保つ。
-  let listed = 0;
+  // つながった道路に同じ番号を付ける。職場のある道路網だけを調べる。
+  const network = new Int32Array(roads.length).fill(-1);
+  const listed: number[] = [];
+  // 端数を職場ごとに捨てず、累計を切り捨てた差を渡して、道路網ごとの合計を保つ。
+  // 累計を道路網で分けるのは、つながっていない地域の求人が影響しないようにするため。
   for (const [job, capacity] of jobs) {
-    const before = Math.floor(listed * slack);
-    listed += capacity;
-    jobs.set(job, Math.floor(listed * slack) - before);
+    if (network[job] < 0) {
+      const connected = [job];
+      network[job] = listed.length;
+      for (const road of connected)
+        for (let side = 0; side < 4; side++) {
+          const next = links[road * 4 + side];
+          if (next < 0 || network[next] >= 0) continue;
+          network[next] = listed.length;
+          connected.push(next);
+        }
+      listed.push(0);
+    }
+    const before = listed[network[job]];
+    listed[network[job]] = before + capacity;
+    jobs.set(job, Math.floor((before + capacity) * slack) - Math.floor(before * slack));
   }
   // 住民も求人もない都市では、最初の住宅を妨げない。
   if (!workers && !positions) return { states, factors, flows, workers, commuters: 0, counts };
