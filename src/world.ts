@@ -1,8 +1,9 @@
 import * as T from "three";
 import { building, type Box } from "./models";
-import { BUILDING_SIZES, isRoad, TileType } from "./constants";
+import { BUILDING_SIZES, isRoad, RAIL_MODEL, TileType } from "./constants";
 import { CommuteState, planCommute, type Commute } from "./commute";
 import type { GameEngine } from "./engine";
+import { railPoints, type RailPoint } from "./rail";
 import { Traffic } from "./traffic";
 
 export const river = (x: number, z: number, n: number) =>
@@ -39,6 +40,12 @@ class Batch {
     this.rows = [];
   }
 }
+/** 路線の編集中に重ねる表示。確定前の都市は変えない。 */
+export type RailOverlay = {
+  stations: { at: RailPoint; color: string }[];
+  tracks: { path: RailPoint[]; color: string }[];
+  points: { at: RailPoint; color: string }[];
+};
 function clear(group: T.Group) {
   for (const m of group.children) if (m instanceof T.InstancedMesh) m.dispose();
   group.clear();
@@ -61,11 +68,20 @@ export class World {
   commute: Commute | null = null;
   private staticGroup = new T.Group();
   private dynamicGroup = new T.Group();
+  private railDetail = new T.Group();
+  private railOverlay = new T.Group();
   private glass = new Batch();
   private blocks = new Batch();
   private leaves = new Batch(crown);
   private firs = new Batch(pine);
   private glow = new Batch();
+  private railParts = new Batch();
+  private overlayParts = new Batch(
+    cube,
+    new T.MeshStandardMaterial({ transparent: true, opacity: 0.72, depthTest: false }),
+  );
+  /** 高架に接するマス。木を桁より低く抑える。 */
+  private railside = new Set<number>();
   private base = new T.Mesh(
     new T.BoxGeometry(1, 0.4, 1),
     new T.MeshStandardMaterial({ color: 0x98ce75 }),
@@ -119,6 +135,8 @@ export class World {
       this.water,
       this.staticGroup,
       this.dynamicGroup,
+      this.railDetail,
+      this.railOverlay,
       this.preview,
     );
     this.resize();
@@ -178,21 +196,111 @@ export class World {
     c.position.setFromSphericalCoords(240, Math.PI / 2 - this.tilt, this.angle).add(this.center);
     c.lookAt(this.center);
     c.updateProjectionMatrix();
+    // 遠景では橋脚と駅の柱を省く。
+    this.railDetail.visible = this.zoom < 60;
     c.updateMatrixWorld();
     this.light.target.position.copy(this.center);
     this.light.position.copy(this.center).add(new T.Vector3(-14, 24, 9));
     this.render.shadowMap.needsUpdate = true;
   }
-  point(x: number, y: number) {
+  /** ポインターが指す位置。height は判定する水平面の高さ。 */
+  point(x: number, y: number, height = 0) {
     this.picker.setFromCamera(
       new T.Vector2((2 * x) / innerWidth - 1, 1 - (2 * y) / innerHeight),
       this.camera,
     );
     const hit = new T.Vector3();
+    this.plane.constant = -height;
     this.picker.ray.intersectPlane(this.plane, hit);
     return hit;
   }
+  /** 折れ線に沿って、同じ幅の部材を並べる。 */
+  private beam(
+    batch: Batch,
+    path: readonly RailPoint[],
+    y: number,
+    width: number,
+    height: number,
+    color: string,
+  ) {
+    for (let i = 1; i < path.length; i++) {
+      const [a, b] = [path[i - 1], path[i]];
+      batch.add(
+        (a.x + b.x) / 2 + 0.5,
+        y,
+        (a.z + b.z) / 2 + 0.5,
+        Math.abs(a.x - b.x) + width,
+        height,
+        Math.abs(a.z - b.z) + width,
+        color,
+      );
+    }
+  }
+  private rails({ rail, state }: GameEngine) {
+    const { deckHeight: deck, deckWidth: width } = RAIL_MODEL;
+    const b = this.blocks.add;
+    const byId = new Map(rail.tracks.map((t) => [t.id, t]));
+    const served = new Map<number, { at: RailPoint; colors: string[] }>();
+    for (const { color, stops, tracks } of rail.lines) {
+      for (const at of stops) {
+        const id = at.z * this.n + at.x;
+        const colors = served.get(id)?.colors ?? [];
+        served.set(id, { at, colors: [...colors, color] });
+      }
+      for (const { path } of tracks.map((t) => byId.get(t)).filter((t) => t !== undefined)) {
+        this.beam(this.blocks, path, deck + 0.05, width, 0.1, "#dfdaca");
+        this.beam(this.blocks, path, deck + 0.115, width * 0.55, 0.03, color);
+        (railPoints(path) ?? []).forEach(({ x, z }, i, points) => {
+          if (i % 2 === 0 || i === points.length - 1) return;
+          const clear = [x, x + 1].every((u) =>
+            [z, z + 1].every((v) => !state.map[v][u] && !river(u, v, this.n)),
+          );
+          if (clear) this.railParts.add(x + 0.5, deck / 2, z + 0.5, 0.11, deck, 0.11, "#c9c3b2");
+        });
+      }
+    }
+    for (const { at, colors } of served.values()) {
+      const [x, z] = [at.x + 0.5, at.z + 0.5];
+      this.railParts.add(x, deck / 2, z, 0.13, deck, 0.13, "#fff8e8");
+      for (const u of [-0.5, 0.5])
+        for (const v of [-0.5, 0.5])
+          this.railParts.add(x + u, deck + 0.28, z + v, 0.045, 0.42, 0.045, "#4c6376");
+      // 線路の両脇だけに床を置き、桁の色を隠さない。
+      for (const u of [-0.38, 0.38])
+        for (const v of [-0.38, 0.38]) b(x + u, deck + 0.09, z + v, 0.48, 0.1, 0.48, "#fff8e8");
+      b(x, deck + 0.5, z, 1.3, 0.055, 1.3, "#fff8e8");
+      // 屋根の帯で、停まる路線の色を示す。
+      colors.forEach((color, i) => {
+        const size = 1.1 / colors.length;
+        b(x, deck + 0.54, z - 0.55 + size * (i + 0.5), 1.1, 0.03, size * 0.8, color);
+      });
+    }
+  }
+  showRails(overlay: RailOverlay | null) {
+    clear(this.railOverlay);
+    if (!overlay) return;
+    const { deckHeight: deck } = RAIL_MODEL;
+    const batch = this.overlayParts;
+    for (const { at, color } of overlay.stations) {
+      for (const side of [-0.95, 0.95]) {
+        batch.add(at.x + 0.5, 0.12, at.z + 0.5 + side, 2, 0.05, 0.1, color);
+        batch.add(at.x + 0.5 + side, 0.12, at.z + 0.5, 0.1, 0.05, 1.8, color);
+      }
+    }
+    for (const { path, color } of overlay.tracks)
+      this.beam(batch, path, deck + 0.14, 0.3, 0.06, color);
+    for (const { at, color } of overlay.points) {
+      batch.add(at.x + 0.5, deck / 2, at.z + 0.5, 0.06, deck, 0.06, color);
+      batch.add(at.x + 0.5, deck + 0.16, at.z + 0.5, 0.4, 0.14, 0.4, color, Math.PI / 4);
+    }
+    batch.bake(this.railOverlay);
+    for (const mesh of this.railOverlay.children) {
+      mesh.renderOrder = 11;
+      mesh.castShadow = mesh.receiveShadow = false;
+    }
+  }
   private tree = (x: number, z: number, s: number) => {
+    if (this.railside.has(Math.round(z) * this.n + Math.round(x))) s = Math.min(s, 0.9);
     const k = hash(x, z);
     this.blocks.add(x, 0.22 * s, z, 0.085 * s, 0.44 * s, 0.085 * s, "#866044");
     if (k < 0.34) {
@@ -255,6 +363,14 @@ export class World {
     this.commute = commute;
     this.traffic.rebuild(engine, commute.levels);
     clear(this.staticGroup);
+    clear(this.railDetail);
+    this.railside = new Set(
+      engine.rail.tracks.flatMap(({ path }) =>
+        (railPoints(path) ?? []).flatMap(({ x, z }) =>
+          [x, x + 1].flatMap((u) => [z * n + u, (z + 1) * n + u]),
+        ),
+      ),
+    );
     const b = this.blocks.add;
     const box: Box = (...args) => {
       if (["#42798f", "#75b5c7", "#33627b", "#9dd7dc"].includes(args[6])) this.glass.add(...args);
@@ -320,9 +436,11 @@ export class World {
             );
         }
       }
+    this.rails(engine);
     Object.assign(this.glow.material, { transparent: true, opacity: 0.67, depthTest: false });
     for (const batch of [this.blocks, this.leaves, this.firs, this.glass, this.glow])
       batch.bake(this.staticGroup);
+    this.railParts.bake(this.railDetail);
     this.render.shadowMap.needsUpdate = true;
   }
   private vehicles = new T.InstancedMesh(cube, new T.MeshStandardMaterial(), 1200);
