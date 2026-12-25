@@ -46,7 +46,7 @@ describe("通勤圏", () => {
     expect(homeState(line(21, T.LOCAL_ROAD))).toBe(S.NO_JOBS);
     const { factors, flows } = planCommute({ map: line(21) });
     expect(factors[id(2, 9)]).toBeCloseTo(0.6);
-    expect(flows).toEqual([{ home: id(2, 10), job: id(23, 10), workers: 5, time: 21 }]);
+    expect(flows).toEqual([{ home: id(2, 10), job: id(23, 10), workers: 5, riders: 0, time: 21 }]);
   });
 
   test("近い職場が満員なら次の職場へ回り、すべて埋まると満員になる", () => {

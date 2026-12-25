@@ -57,7 +57,7 @@ export class World {
   n = 128;
   traffic = new Traffic();
   layer = "通常";
-  /** 通勤レイヤーの表示中だけ、直近の地図で計算した結果を持つ。 */
+  /** 直近の地図で計算した通勤と混雑。車の速さと、通勤・交通レイヤーに使う。 */
   commute: Commute | null = null;
   private staticGroup = new T.Group();
   private dynamicGroup = new T.Group();
@@ -251,9 +251,9 @@ export class World {
   rebuild(engine: GameEngine) {
     const s = engine.state,
       n = this.n;
-    this.traffic.rebuild(engine);
-    this.commute =
-      this.layer === "通勤" ? planCommute({ map: s.map, allowed: engine.canDevelop }) : null;
+    const commute = planCommute({ map: s.map, allowed: engine.canDevelop });
+    this.commute = commute;
+    this.traffic.rebuild(engine, commute.levels);
     clear(this.staticGroup);
     const b = this.blocks.add;
     const box: Box = (...args) => {
@@ -283,8 +283,8 @@ export class World {
           building(tile, x + (w - 1) / 2, z + (h - 1) / 2, box, this.tree);
         }
         if (s.fireMap[z][x]) this.firs.add(x, 1.25, z, 0.78, 2, 0.78, "#ff4718");
-        if (this.commute) {
-          const state = this.commute.states[id];
+        if (this.layer === "通勤") {
+          const state = commute.states[id];
           if (state !== CommuteState.NONE)
             this.glow.add(
               x,
@@ -302,7 +302,7 @@ export class World {
         } else if (this.layer !== "通常" && tile) {
           const value =
             this.layer === "交通"
-              ? (this.traffic.congestion.get(id) ?? 0)
+              ? (commute.levels[id] - 1) / 2
               : this.layer === "電力"
                 ? +!s.powerGrid[z][x]
                 : this.layer === "水道"

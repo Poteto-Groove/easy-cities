@@ -1,5 +1,6 @@
 import {
   BUILDING_SIZES,
+  COMMUTE_MODEL,
   DEMAND_MODEL,
   GROWTH_BALANCE,
   MAP_SIZES,
@@ -166,7 +167,8 @@ export class City {
     this.engine.updateInfrastructure();
     // 沿道が住宅で埋まる前に、枝道の場所を確保する。
     this.growStreets();
-    this.engine.housingFactors = this.commute().factors;
+    const { factors, jams } = this.commute();
+    this.engine.housingFactors = factors;
     this.engine.grow();
     const opening = s.money;
     this.engine.monthlyUpdate();
@@ -175,7 +177,9 @@ export class City {
     // 基本税率・標準予算での月次決算を政策適用後の値に置き換える。
     const report = s.lastReport;
     report.revenue = Math.round(report.revenue * taxFactor);
-    report.maintenance = Math.round(report.maintenance * budgetFactor);
+    // 容量を超えた幹線は傷みが早く、維持費が余分にかかる。
+    const wear = jams.trunk * COMMUTE_MODEL.jamUpkeep;
+    report.maintenance = Math.round((report.maintenance + wear) * budgetFactor);
     report.net = report.revenue - report.maintenance - report.disaster;
     s.money = opening + report.net;
     s.gameOver = !s.settings.sandbox && s.money < 0;

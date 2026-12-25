@@ -2,7 +2,7 @@ import "./play.css";
 import { City, LEVELS } from "./city";
 import { commuteRate, CommuteState } from "./commute";
 import { World, river } from "./world";
-import { BUILDING_SIZES, BUILD_COSTS, isRoad, type MapSize } from "./constants";
+import { BUILDING_SIZES, BUILD_COSTS, COMMUTE_MODEL, isRoad, type MapSize } from "./constants";
 import { icon, art } from "./icons";
 import { createBulletin } from "./updates";
 import { showCredits, showUpdates } from "./about";
@@ -100,11 +100,17 @@ function hud() {
   mapKey();
 }
 function mapKey() {
-  const counts = world.commute?.counts;
-  el("mapkey").hidden = world.layer === "通常";
-  el("mapkey").textContent = counts
-    ? `通勤　🟢 通いやすい　🟡 遠い　🔴 通えない\n赤の内訳　職場が満員 ${counts[CommuteState.FULL]}　近くに職場なし ${counts[CommuteState.NO_JOBS]}　道路なし ${counts[CommuteState.NO_ROAD]} マス`
-    : world.layer + "　🟢 良好　🔴 要改善";
+  const { layer, commute } = world;
+  el("mapkey").hidden = layer === "通常";
+  let text = layer + "　🟢 良好　🔴 要改善";
+  if (commute && layer === "通勤") {
+    const { counts } = commute;
+    text = `通勤　🟢 通いやすい　🟡 遠い　🔴 通えない\n赤の内訳　職場が満員 ${counts[CommuteState.FULL]}　近くに職場なし ${counts[CommuteState.NO_JOBS]}　渋滞 ${counts[CommuteState.JAMMED]}　道路なし ${counts[CommuteState.NO_ROAD]} マス`;
+  } else if (commute && layer === "交通") {
+    const { jams, riders, seats } = commute;
+    text = `交通　🟢 空いている　🟡 混雑　🔴 渋滞\n混雑した道路 ${jams.trunk + jams.local} マス　バス ${fmt(riders)} / 定員 ${fmt(seats)}人`;
+  }
+  el("mapkey").textContent = text;
 }
 function modal(title: string, body: string) {
   el("content").innerHTML = `<h2 id="dialog-title">${title}</h2>${body}`;
@@ -116,7 +122,10 @@ function stats() {
   const s = state(),
     r = s.lastReport,
     h = city.history;
-  const rate = commuteRate(city.commute());
+  const commute = city.commute();
+  const rate = commuteRate(commute);
+  const { jams, riders, seats } = commute;
+  const wear = Math.round((jams.trunk * COMMUTE_MODEL.jamUpkeep * city.budget) / 100);
   const max = Math.max(1, ...h.map((p) => p.population));
   const pts = h
     .map((p, i) => `${(i * 320) / Math.max(1, h.length - 1)},${70 - (66 * p.population) / max}`)
@@ -127,7 +136,7 @@ function stats() {
  <svg class="chart" viewBox="0 0 320 72"><polygon fill="#d3f5ed" points="0,72 ${pts} ${h.length > 1 ? 320 : 0},72"/><polyline fill="none" stroke="#009e87" stroke-width="2" points="${pts}"/></svg>
  <strong>働き手 ${fmt(workers)}人　求人 ${fmt(jobs)}人分</strong>
  <small>商業 ${fmt(commercial)}人分 ／ 業務 ${fmt(office)}人分 ／ 工業 ${fmt(industrial)}人分</small>
- <p>通勤圏内の働き手　${rate === null ? "—" : rate + "%"}</p>
+ <p>通勤圏内の働き手　${rate === null ? "—" : rate + "%"}<br>通勤のバス　${fmt(riders)} / 定員 ${fmt(seats)}人<br>混雑した道路　${fmt(jams.trunk + jams.local)} マス（維持費 +¥${fmt(wear)}／月）</p>
  <p>税収 ¥${fmt(r.revenue)}　維持費 ¥${fmt(r.maintenance)}　被害 ¥${fmt(r.disaster)}<br>月間収支　${signed(r.net)} 円</p>
  <label>税率 <output id="taxVal">${city.tax}%</output><input type="range" id="tax" min="5" max="20" value="${city.tax}"></label>
  <label>公共予算 <output id="budgetVal">${city.budget}%</output><input type="range" id="budget" min="50" max="150" step="5" value="${city.budget}"></label>
@@ -171,8 +180,8 @@ el("help").onclick = () =>
     "街づくりガイド",
     `
 <h3>1　道路を延ばす</h3>道路を選び、既存の道路からドラッグします。川を横切ると橋になります。住宅が増えると、幹線から細街路が自動で伸びます（建設無料、維持費は月3円／マス）。住宅需要が低い間と前月が赤字のときは止まります。撤去した場所には敷き直しません。道路を選ぶと自動生成を切り替えられます。
-<h3>2　街区をつくる</h3>道路や建物の周囲に住宅が自然に建ちます。求人が働き手の約8割を下回ると住宅の新築と高層化は止まり、働き口を増やすと再開します。住宅の手動指定もできます。商業・業務・工業はドラッグで区域を指定すると自動で成長します。働き手が余ったら、求人の多い業務区を試しましょう。職場が遠い場所や、通える職場が満員の場所では住宅が育ちにくくなります。右上のマップ表示から「通勤」を選んで確かめ、近くに職場を作るか、幹線でつなぎましょう。
-<h3>3　暮らしを支える</h3>公共施設から発電所と浄水場を設置。道路沿いの駅を道路でつなぐとバスが走ります。火災には消防署、病気には病院が役立ちます。
+<h3>2　街区をつくる</h3>道路や建物の周囲に住宅が自然に建ちます。求人が働き手の約8割を下回ると住宅の新築と高層化は止まり、働き口を増やすと再開します。住宅の手動指定もできます。商業・業務・工業はドラッグで区域を指定すると自動で成長します。働き手が余ったら、求人の多い業務区を試しましょう。職場が遠い場所や、通える職場が満員の場所では住宅が育ちにくくなります。右上のマップ表示から「通勤」を選んで確かめ、近くに職場を作るか、幹線でつなぎましょう。通勤者が集まる道路は混み、通うのに時間がかかります。混んだ幹線は維持費も増えます。「交通」で混雑を確かめ、途中でもつながる平行な幹線を足しましょう。
+<h3>3　暮らしを支える</h3>公共施設から発電所と浄水場を設置。道路沿いの駅を道路でつなぐとバスが走ります。住宅の近くと職場の近くに駅があると、駅ごとに200人までバスで通い、道路の混雑が減ります。あふれた人は車で通います。火災には消防署、病気には病院が役立ちます。
 <h3>4　黒字を維持する</h3>上の資金欄から税率と予算を調整します。資金がマイナスになると破産です。人口15,000人で空港が解放されます。
 <hr>左ドラッグで移動・建設、右ドラッグで回転、ホイールでズーム。建設中は中ドラッグで移動。Esc で解除、Space で一時停止。1〜8 で従来のツール、9 で業務区を選択。`,
   );
@@ -246,7 +255,7 @@ el("layers").onclick = () => {
       .map(
         (k) => `<button data-layer="${k}" class="${world.layer === k ? "on" : ""}">${k}</button>`,
       )
-      .join("") + "<p>赤は供給不足・混雑・公害の強い場所を示します。通勤では、住宅と道路近くの空き地を、新しい住民が通える職場までの近さで色分けします。</p>",
+      .join("") + "<p>赤は供給不足・混雑・公害の強い場所を示します。通勤では、住宅と道路近くの空き地を、新しい住民が通える職場までの近さで色分けします。交通では、車で通う人の多さで道路を色分けします。</p>",
   );
   document.querySelectorAll<HTMLElement>("[data-layer]").forEach(
     (b) =>

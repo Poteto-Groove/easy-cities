@@ -22,23 +22,25 @@ const paint = ["#fdf6e7", "#e36648", "#527192", "#fff9e9", "#f9bf44", "#479994",
 export class Traffic {
   private trips: Trip[] = [];
   private size = 0;
-  readonly congestion = new Map<number, number>();
+  private levels: ArrayLike<number> = [];
   busLines = 0;
 
   get agents(): readonly Agent[] {
     return this.trips;
   }
 
-  rebuild(engine: GameEngine): void {
+  /** levels は通勤者による道路の混雑（Commute.levels）。車とバスの速さだけに使う。 */
+  rebuild(engine: GameEngine, levels: ArrayLike<number> = []): void {
     const { map, gridSize: n } = engine.state;
     this.size = n;
-    this.congestion.clear();
+    this.levels = levels;
     this.busLines = 0;
     const previous = this.trips;
     this.trips = [];
     const random = mulberry32(73);
     const neighbors: number[][] = [];
     const contacts: number[][] = [];
+    const lanes: number[] = [];
     const stations = new Map<number, number>();
     const { width, height } = BUILDING_SIZES[TileType.STATION];
     for (let z = 0; z < n; z++) {
@@ -68,14 +70,14 @@ export class Traffic {
         }
         neighbors[id] = roads;
         contacts[id] = lots;
-        this.congestion.set(id, 0);
+        lanes.push(id);
       }
     }
 
     // 道路網ごとに分割。孤立した道路や別の島への架空の移動を除く。
     const seen = new Set<number>();
     const networks: number[][] = [];
-    for (const start of this.congestion.keys()) {
+    for (const start of lanes) {
       if (seen.has(start)) continue;
       const roads = [start];
       seen.add(start);
@@ -146,11 +148,8 @@ export class Traffic {
 
       // 同じ駅に隣接する複数マスは一つの停留所に集約する。
       const line = [...new Set(stops.values())];
-      const serviced = new Set<number>();
       for (let i = 1; i < line.length && this.busLines < 24; i++) {
-        const route = shortest(line[i - 1], line[i]);
-        for (const id of route) serviced.add(id);
-        add("bus", route, 1.25);
+        add("bus", shortest(line[i - 1], line[i]), 1.25);
         this.busLines++;
       }
 
@@ -179,11 +178,6 @@ export class Traffic {
           add("person", route, 0.28 + random() * 0.18);
           walkers++;
         }
-        // 複数の通勤経路が重なる区間ほど減速。バス路線は自動車需要を軽減する。
-        for (const id of route) {
-          const demand = serviced.has(id) ? 0.09 : 0.16;
-          this.congestion.set(id, Math.min(1, (this.congestion.get(id) ?? 0) + demand));
-        }
       }
     }
     this.update(0);
@@ -195,9 +189,9 @@ export class Traffic {
       const { route, kind } = agent;
       const last = route.length - 1;
       const at = (i: number) => route[last - Math.abs(last - i)];
-      const load =
-        kind === "person" ? 0 : (this.congestion.get(at(Math.floor(agent.progress))) ?? 0);
-      agent.progress = (agent.progress + seconds * agent.speed * (1 - load * 0.72)) % (2 * last);
+      // 混雑の段階は、その道路を通る時間の倍率。
+      const delay = kind === "person" ? 1 : this.levels[at(Math.floor(agent.progress))] || 1;
+      agent.progress = (agent.progress + (seconds * agent.speed) / delay) % (2 * last);
       const index = Math.floor(agent.progress);
       const t = agent.progress - index;
       const a = at(index);
