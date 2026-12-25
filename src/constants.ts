@@ -410,7 +410,7 @@ export const DEMAND_MODEL = {
   minHousingGrowthDemand: 40, // 住宅需要がこれ未満なら住宅の自動の新築と高層化を止める（40 = 求人が働き手の約80%）
 };
 
-// 通勤圏。時間は道路1マスを進む長さで数え、混雑はまだ含めない。
+// 通勤圏。時間は道路1マスを進む長さで数え、混雑した道路では2倍か3倍になる。
 export const COMMUTE_MODEL = {
   trunkTime: 1, // 幹線1マスの時間
   localTime: 2, // 細街路1マスの時間
@@ -418,6 +418,11 @@ export const COMMUTE_MODEL = {
   far: 40, // これを超えると通えない
   farFactor: 0.6, // 遠い場所の住宅の成長倍率
   unreachableFactor: 0.2, // 通えない場所の住宅の成長倍率
+  trunkCapacity: 400, // 幹線1マスの容量（人）。超えると時間が2倍、2倍を超えると3倍
+  localCapacity: 100, // 細街路1マスの容量（人）
+  busSeats: 200, // 駅ごとのバスの定員（人）
+  busReach: 8, // 駅からバスを使える道路の長さ（マス）
+  jamUpkeep: 20, // 容量を超えた幹線1マスに加わる月間維持費
 };
 
 // 細街路の自動生成。間隔4マスで初期都市と同じ3×3マスの街区ができる。

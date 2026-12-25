@@ -250,7 +250,15 @@ describe("都市への反映", () => {
     const traffic = new Traffic();
     traffic.rebuild(engine);
     expect(traffic.busLines).toBe(1);
-    expect(traffic.congestion.get(id(10, 30, 64))).toBeGreaterThan(0);
+    // 別の道路網の車も、細街路の区間を通る。
+    let crossed = false;
+    for (let i = 0; i < 200 && !crossed; i++) {
+      traffic.update(0.1);
+      crossed = traffic.agents.some(
+        ({ kind, x, z }) => kind === "car" && Math.abs(z - 30) < 0.5 && x > 8.5 && x < 11.5,
+      );
+    }
+    expect(crossed).toBe(true);
     map[10][15] = T.EMPTY;
     map[11][14] = map[11][16] = T.LOCAL_ROAD;
     traffic.rebuild(engine);

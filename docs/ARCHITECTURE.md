@@ -12,7 +12,7 @@
 | 初期都市、政策、目標 | [city.ts](../src/city.ts) | `City` がエンジンを所有。税率、予算、レベル、実績、履歴をまとめる |
 | 建設、地図、成長 | [engine.ts](../src/engine.ts)、[constants.ts](../src/constants.ts) | `GameState` に地図と各種グリッド。`employment` と `officeDemand` はエンジン側の派生値 |
 | 細街路の自動生成 | [streets.ts](../src/streets.ts)、[city.ts](../src/city.ts) | streets は更新前の地図から今月分のマスを返すだけ。反映と停止条件は City、撤去したマスの記録はエンジンの `streetBlocks` |
-| 通勤圏 | [commute.ts](../src/commute.ts)、[city.ts](../src/city.ts) | commute は地図から結果を返すだけ。成長倍率は City がエンジンの `housingFactors` に渡す。「通勤」レイヤーの表示中は World も計算する。保存しない |
+| 通勤圏・渋滞・バス | [commute.ts](../src/commute.ts)、[city.ts](../src/city.ts) | commute は地図から結果を返すだけ。成長倍率は City がエンジンの `housingFactors` に渡す。混雑した幹線の維持費も City が決算に加える。World も再構築のたびに計算し、レイヤーの色と車の速さに使う。保存しない |
 | 保存と検証 | [city.ts](../src/city.ts)、[storage.ts](../src/storage.ts) | 3D固有の保存項目は City、共通の状態変換とグリッドの復元は storage |
 | 表示、座標、地形 | [world.ts](../src/world.ts)、[models.ts](../src/models.ts) | `World` が Three.js のシーンを所有。`building` が敷地ごとに形状を出力 |
 | 道路上の移動 | [traffic.ts](../src/traffic.ts)、[rng.ts](../src/rng.ts) | 経路と混雑は道路と施設の配置から再構築。車両の現在位置は保存しない |
