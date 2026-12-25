@@ -238,8 +238,8 @@ export class City {
 
   /** 現在の地図での通勤状況。都市の状態は変えない。 */
   commute(): Commute {
-    const { state, canDevelop } = this.engine;
-    return planCommute({ map: state.map, allowed: canDevelop });
+    const { state, canDevelop, rail } = this.engine;
+    return planCommute({ map: state.map, allowed: canDevelop, rail });
   }
 
   private growStreets(): void {
