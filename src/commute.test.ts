@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vite-plus/test";
 import { City } from "./city";
-import { CommuteState as S, planCommute, type Commute } from "./commute";
-import { COMMUTE_MODEL, JOB_CAPACITY, POPULATION_TABLE, TileType as T } from "./constants";
+import { commuteRate, CommuteState as S, planCommute, type Commute } from "./commute";
+import { JOB_CAPACITY, POPULATION_TABLE, TileType as T } from "./constants";
 import { mulberry32 } from "./rng";
 
 const N = 64;
@@ -22,16 +22,17 @@ function checkTotals(map: number[][], result: Commute) {
   const seats = new Map<number, number>();
   const people = new Map<number, number>();
   for (const { home, job, workers, time } of result.flows) {
+    expect(Number.isInteger(workers)).toBe(true);
     expect(workers).toBeGreaterThan(0);
     expect(time).toBeLessThanOrEqual(40);
     seats.set(job, (seats.get(job) ?? 0) + workers);
     people.set(home, (people.get(home) ?? 0) + workers);
   }
   const sum = (table: Record<number, number>) => map.flat().reduce((a, t) => a + (table[t] ?? 0), 0);
-  expect(result.workers).toBeCloseTo(sum(POPULATION_TABLE) / 2);
-  expect(result.commuters).toBeLessThanOrEqual(result.workers + 1e-6);
-  expect(result.commuters).toBeLessThanOrEqual(sum(JOB_CAPACITY) * 1.25 + 1e-6);
-  expect(result.commuters).toBeCloseTo([...seats.values()].reduce((a, b) => a + b, 0));
+  expect(result.workers).toBe(sum(POPULATION_TABLE) / 2);
+  expect(result.commuters).toBeLessThanOrEqual(result.workers);
+  expect(result.commuters).toBeLessThanOrEqual(sum(JOB_CAPACITY) * 1.25);
+  expect(result.commuters).toBe([...seats.values()].reduce((a, b) => a + b, 0));
 }
 
 describe("通勤圏", () => {
@@ -51,11 +52,11 @@ describe("通勤圏", () => {
   test("近い職場が満員なら次の職場へ回り、すべて埋まると満員になる", () => {
     const map = line(30, T.ROAD, T.OFFICE_L1); // 求人20、余裕込み25
     map[9][2] = T.RESIDENTIAL_L2; // 働き手25
-    map[9][8] = T.COMMERCIAL_L1; // 求人5、余裕込み6.25
+    map[9][8] = T.COMMERCIAL_L1; // 求人5、余裕込み6
     const spread = planCommute({ map });
     expect(spread.flows.map(({ workers, time }) => [workers, time])).toEqual([
-      [6.25, 6],
-      [18.75, 30],
+      [6, 6],
+      [19, 30],
     ]);
     expect(spread.commuters).toBe(25);
     expect(spread.states[id(2, 9)]).toBe(S.FAR);
@@ -63,9 +64,58 @@ describe("通勤圏", () => {
     map[9][2] = T.RESIDENTIAL_L3; // 働き手100
     const full = planCommute({ map });
     checkTotals(map, full);
-    expect(full.commuters).toBeCloseTo(31.25);
+    expect(full.commuters).toBe(31);
     expect(full.states[id(2, 9)]).toBe(S.FULL);
     expect(full.factors[id(2, 9)]).toBeCloseTo(0.2);
+  });
+
+  test("小さな職場が続いても、通える空きがなくなるまで割り当てる", () => {
+    const map = blank();
+    map[10].fill(T.ROAD, 4, 24);
+    map[11][5] = map[12][5] = T.RESIDENTIAL_L3;
+    map[9].fill(T.COMMERCIAL_L1, 6, 22);
+    map[9][22] = T.OFFICE_L2;
+    const result = planCommute({ map });
+    checkTotals(map, result);
+    expect(result.workers).toBe(200);
+    expect(result.commuters).toBe(200);
+    expect(result.states[id(5, 11)]).toBe(S.FULL);
+  });
+
+  test("職場が何十か所続いても、空きが残る職場まで順に回る", () => {
+    const map = blank();
+    map[10].fill(T.ROAD, 0, 41);
+    map[11][0] = T.RESIDENTIAL_L4; // 働き手250
+    map[9].fill(T.COMMERCIAL_L1, 1, 40); // 39か所、余裕込み243
+    map[9][40] = T.OFFICE_L1; // 残り7人を受け入れても空く
+    const result = planCommute({ map });
+    checkTotals(map, result);
+    expect(result.commuters).toBe(250);
+    expect(result.flows).toHaveLength(40);
+    expect(result.flows.map(({ time }) => time)).toEqual(Array.from({ length: 40 }, (_, i) => i + 1));
+    expect(result.states[id(0, 11)]).toBe(S.FAR);
+  });
+
+  test("空きを複数の住宅で分けても人数は整数で、全員が通えれば100%になる", () => {
+    const map = blank();
+    map[10].fill(T.ROAD, 4, 24);
+    for (const x of [4, 5, 6, 7, 8, 9]) map[11][x] = T.RESIDENTIAL_L2; // 働き手150
+    for (const x of [10, 11, 13, 14, 16]) map[9][x] = T.COMMERCIAL_L1;
+    map[9][12] = map[9][15] = T.INDUSTRIAL_L1;
+    map[9][20] = T.OFFICE_L3;
+    const all = planCommute({ map });
+    checkTotals(map, all);
+    expect(all.commuters).toBe(150);
+    expect(commuteRate(all)).toBe(100);
+
+    map[9][20] = T.EMPTY; // 求人は余裕込みで68人分
+    const some = planCommute({ map });
+    checkTotals(map, some);
+    expect(some.commuters).toBe(68);
+    expect(commuteRate(some)).toBe(45);
+    // 1人でも通えなければ100%にしない。
+    expect(commuteRate({ workers: 100000, commuters: 99999 })).toBe(99);
+    expect(commuteRate({ workers: 0, commuters: 0 })).toBeNull();
   });
 
   test("道路を切ると通えず、斜めの接触ではつながらず、つなぎ直すと戻る", () => {
@@ -164,7 +214,7 @@ describe("都市への反映", () => {
     expect(homes(72)).toBeGreaterThan(homes(115) * 1.3);
   });
 
-  test("育った都市でも割り当てを打ち切らず、確認だけでは都市が変わらない", () => {
+  test("育った都市でも人数が合い、確認だけでは都市が変わらない", () => {
     vi.spyOn(Math, "random").mockImplementation(mulberry32(1));
     const city = new City(true, "medium");
     const s = city.engine.state;
@@ -176,13 +226,5 @@ describe("都市への反映", () => {
     expect(s).toEqual(before);
     checkTotals(s.map, result);
     expect(result.commuters).toBeGreaterThan(0);
-    // 回数の上限で打ち切られる人が1%未満であることを、上限を外した結果と比べる。
-    const { rounds } = COMMUTE_MODEL;
-    try {
-      COMMUTE_MODEL.rounds = 1000;
-      expect(result.commuters).toBeGreaterThan(city.commute().commuters * 0.99);
-    } finally {
-      COMMUTE_MODEL.rounds = rounds;
-    }
   });
 });
