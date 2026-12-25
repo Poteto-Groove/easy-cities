@@ -6,7 +6,7 @@
 
 ## 現行の3D版
 
-基準は `9e04582` に[通勤圏](tasks/04-commuting.md)、[渋滞・バス](tasks/05-congestion.md)、[鉄道の建設](tasks/06-railway.md)を加えた版。金額はゲーム内の値。
+基準は `74ad141`（[通勤圏](tasks/04-commuting.md)、[渋滞・バス](tasks/05-congestion.md)、[鉄道の建設](tasks/06-railway.md)を含む）。金額はゲーム内の値。
 
 | 対象 | 現在の挙動 | 確認先 |
 | --- | --- | --- |

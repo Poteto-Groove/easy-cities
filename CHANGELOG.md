@@ -17,8 +17,8 @@
 - 道路に沿った通勤時間を計算し、通える職場までの近さで住宅の新築と高層化の速さを変更。「通勤」レイヤーと通勤圏内の働き手の割合を追加。保存形式は変更なし。
 - 都市メニューにクレジット・ライセンスとアップデート情報を追加。新着通知と既読状態を都市セーブから分離。
 - Poteto-Groove Team 名義でコードを GPL-3.0-only、指定する独立素材を CC BY-NC-SA 4.0 とし、旧版と Three.js の MIT 許諾文を同梱。
-- [#4](https://github.com/Poteto-Groove/easy-cities/pull/4) 幹線から細街路を月1本まで生成。撤去地点の保護、道路ツールでの切替、保存・復元に対応。
-- [#1](https://github.com/Poteto-Groove/easy-cities/pull/1)・[#3](https://github.com/Poteto-Groove/easy-cities/pull/3) 人口と求人を分離し、業務区を追加。住宅需要40未満では住宅の自動成長を停止。旧3D版のセーブを保持し、現行版は別枠で保存。
+- [旧 PR #4・8e5e898](https://github.com/Poteto-Groove/easy-cities/commit/8e5e898f059fae3b90e07835f92f0777d8c2a53d) 幹線から細街路を月1本まで生成。撤去地点の保護、道路ツールでの切替、保存・復元に対応。
+- [旧 PR #1・36b2c83](https://github.com/Poteto-Groove/easy-cities/commit/36b2c83b82bc39bc704dc6741df5b5095d951d91)・[旧 PR #3・010e863](https://github.com/Poteto-Groove/easy-cities/commit/010e863b6161452a02ffff0d0a2c8e4f654952c8) 人口と求人を分離し、業務区を追加。住宅需要40未満では住宅の自動成長を停止。旧3D版のセーブを保持し、現行版は別枠で保存。
 
 ### 2026-12-24
 
