@@ -2,7 +2,7 @@
 
 [鉄道の建設・保存](06-railway.md) ｜ [通勤圏](04-commuting.md) ｜ [渋滞とバス](05-congestion.md) ｜ [交通設計](../TRANSPORT.md)
 
-設計基準は `dev/easy-cities-3d` の `35b21fb`。④-1 は統合済み。**④-2 は実装・レビュー待ち（2026-12-26、`feat/rail-commuting`）。** Codex がレビューする。
+設計基準は `dev/easy-cities-3d` の `35b21fb`。④-1 は統合済み。**④-2 は統合済み（2026-12-26、[PR #11・ee027f8](https://github.com/Poteto-Groove/easy-cities/commit/ee027f88ffc9bbfbad906ede5fce9a3e1b7e4a08)）。**
 
 ## 開通による変化
 

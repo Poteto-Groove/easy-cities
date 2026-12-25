@@ -24,9 +24,9 @@ class Batch {
     public geometry: T.BufferGeometry = cube,
     public material = new T.MeshStandardMaterial({ flatShading: true }),
   ) {}
-  bake(group: T.Group) {
+  bake(group: T.Group, material: T.Material = this.material) {
     if (!this.rows.length) return;
-    const mesh = new T.InstancedMesh(this.geometry, this.material, this.rows.length);
+    const mesh = new T.InstancedMesh(this.geometry, material, this.rows.length);
     this.rows.forEach(([x, y, z, w, h, d, c, a = 0, b = 0], i) => {
       dummy.position.set(x, y, z);
       dummy.scale.set(w, h, d);
@@ -45,6 +45,10 @@ export type RailOverlay = {
   stations: { at: RailPoint; color: string }[];
   tracks: { path: RailPoint[]; color: string }[];
   points: { at: RailPoint; color: string }[];
+  /** 線路に沿った向きの矢印。path の順に進む側へ置き、count の数だけ重ねる。 */
+  arrows?: { path: RailPoint[]; color: string; count: number }[];
+  /** 駅の上に出す番号。 */
+  labels?: { at: RailPoint; text: string }[];
 };
 function clear(group: T.Group) {
   for (const m of group.children) if (m instanceof T.InstancedMesh) m.dispose();
@@ -80,6 +84,10 @@ export class World {
     cube,
     new T.MeshStandardMaterial({ transparent: true, opacity: 0.72, depthTest: false }),
   );
+  /** 線路の色に紛れないよう、濃い下地に矢印を重ねる。 */
+  private arrowParts = new Batch();
+  private arrowMaterial = new T.MeshBasicMaterial({ transparent: true, depthTest: false });
+  private labels = new Map<string, T.SpriteMaterial>();
   /** 高架に接するマス。木を桁より低く抑える。 */
   private railside = new Set<number>();
   private base = new T.Mesh(
@@ -298,6 +306,74 @@ export class World {
       mesh.renderOrder = 11;
       mesh.castShadow = mesh.receiveShadow = false;
     }
+    for (const arrow of overlay.arrows ?? []) this.arrow(arrow);
+    this.arrowParts.bake(this.railOverlay, this.arrowMaterial);
+    const arrows = this.railOverlay.children[this.railOverlay.children.length - 1];
+    if (overlay.arrows?.length && arrows) {
+      arrows.renderOrder = 12;
+      arrows.castShadow = arrows.receiveShadow = false;
+    }
+    for (const { at, text } of overlay.labels ?? []) {
+      const label = new T.Sprite(this.label(text));
+      label.position.set(at.x + 0.5, deck + 1.1, at.z + 0.5);
+      label.renderOrder = 13;
+      this.railOverlay.add(label);
+    }
+  }
+  /** いちばん長い直線の中ほどで、進む向きの左側に置く。逆向きの矢印とは線路を挟んで並ぶ。 */
+  private arrow({ path, color, count }: NonNullable<RailOverlay["arrows"]>[number]) {
+    const span = (i: number) =>
+      Math.abs(path[i].x - path[i - 1].x) + Math.abs(path[i].z - path[i - 1].z);
+    let longest = 1;
+    for (let i = 2; i < path.length; i++) if (span(i) > span(longest)) longest = i;
+    if (!path[longest]) return;
+    const [a, b] = [path[longest - 1], path[longest]];
+    const [dx, dz] = [Math.sign(b.x - a.x), Math.sign(b.z - a.z)];
+    const x = (a.x + b.x) / 2 + 0.5 + dz * 0.55;
+    const z = (a.z + b.z) / 2 + 0.5 - dx * 0.55;
+    const y = RAIL_MODEL.deckHeight + 0.2;
+    const [long, wide] = [0.36 + count * 0.34, 0.66];
+    this.arrowParts.add(x, y, z, dx ? long : wide, 0.02, dx ? wide : long, "#1c2b36");
+    for (let i = 0; i < count; i++) {
+      const tip = (i - (count - 1) / 2) * 0.34 + 0.13;
+      for (const side of [-1, 1]) {
+        // 先端から左右の後ろへ伸びる2本で、山形を作る。
+        const [u, v] = [dx + side * dz, dz - side * dx];
+        this.arrowParts.add(
+          x + dx * tip - u * 0.11,
+          y + 0.03,
+          z + dz * tip - v * 0.11,
+          0.36,
+          0.02,
+          0.11,
+          color,
+          Math.atan2(-v, u),
+        );
+      }
+    }
+  }
+  private label(text: string) {
+    const made = this.labels.get(text);
+    if (made) return made;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 64;
+    const pen = canvas.getContext("2d");
+    if (pen) {
+      pen.fillStyle = "#1c2b36";
+      pen.beginPath();
+      pen.arc(32, 32, 30, 0, Math.PI * 2);
+      pen.fill();
+      pen.fillStyle = "#ffffff";
+      pen.font = `bold ${text.length > 2 ? 26 : 36}px sans-serif`;
+      pen.textAlign = "center";
+      pen.textBaseline = "middle";
+      pen.fillText(text, 32, 35);
+    }
+    const map = new T.CanvasTexture(canvas);
+    map.colorSpace = T.SRGBColorSpace;
+    const material = new T.SpriteMaterial({ map, depthTest: false });
+    this.labels.set(text, material);
+    return material;
   }
   private tree = (x: number, z: number, s: number) => {
     if (this.railside.has(Math.round(z) * this.n + Math.round(x))) s = Math.min(s, 0.9);
