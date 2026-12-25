@@ -467,27 +467,43 @@ export function planCommute({ map, allowed, rail }: CommuteSite): Commute {
     const { flows: kept, volume, boardAll } = assign(congestion, wanting);
     // 渋滞で通えなくなる人も、通うはずだった職場まで混雑を避けて走る車に数える。
     // 除くと混む道路ほど空いて見え、別の職場へ流すと誰も通わない職場を足すだけで渋滞が消える。
-    const staying = new Map<number, number>();
-    // 鉄道から締め出された人はもともと車ではなく、鉄道に移った人はもう車ではない。
-    // 住宅ごとの人数差だけで見ると取り違えるため、鉄道の増えた分だけを通えた車の人に足す。
-    const moved = new Map<number, number>();
-    const add = (to: Map<number, number>, home: number, people: number) =>
-      to.set(home, (to.get(home) ?? 0) + people);
-    for (const { home, workers: people, rail } of kept) add(rail ? moved : staying, home, people);
-    for (const { home, workers: people, rail } of free.flows) if (rail) add(moved, home, -people);
-    for (const [home, people] of moved) if (people > 0) add(staying, home, people);
-    const lost: { flow: CommuteFlow; people: number }[] = [];
-    for (const flow of free.flows) {
-      if (flow.rail) continue;
-      const waiting = staying.get(flow.home) ?? 0;
-      const still = Math.min(flow.workers, waiting);
-      if (still) staying.set(flow.home, waiting - still);
-      if (flow.workers > still) lost.push({ flow, people: flow.workers - still });
-    }
+    let lost = free.flows.map((flow) => ({ flow, people: flow.workers }));
+    let found = kept.map((flow) => ({ flow, people: flow.workers }));
+    /** 空いた道路での通勤と混雑を入れた通勤を、key が同じ人どうしで照合し、両方から除く。 */
+    const settle = (key: (flow: CommuteFlow) => number) => {
+      const pool = new Map<number, number>();
+      const used = new Map<number, number>();
+      for (const { flow, people } of found)
+        pool.set(key(flow), (pool.get(key(flow)) ?? 0) + people);
+      const take = (rows: typeof lost, from: Map<number, number>, to?: Map<number, number>) => {
+        for (const row of rows) {
+          const at = key(row.flow);
+          const left = from.get(at) ?? 0;
+          const people = Math.min(row.people, left);
+          if (!people) continue;
+          row.people -= people;
+          from.set(at, left - people);
+          to?.set(at, (to.get(at) ?? 0) + people);
+        }
+      };
+      take(lost, pool, used);
+      take(found, used);
+      lost = lost.filter(({ people }) => people);
+      found = found.filter(({ people }) => people);
+    };
+    // 住宅の人数だけで照合すると、別の職場や鉄道へ移った人の分まで、混む道の車が減る。
+    // 同じ職場に同じ手段で通う人から順に照合し、最後に職場も手段も変えた人を除く。
+    const mode = ({ rail }: CommuteFlow) => (rail ? 1 : 0);
+    settle((flow) => (flow.home * n * n + flow.job) * 2 + mode(flow));
+    settle((flow) => flow.home * n * n + flow.job);
+    settle((flow) => flow.home * 2 + mode(flow));
+    settle((flow) => flow.home);
     // 通えなくなるほど遠い人が先に乗る。
     const left = [...seats];
     const deterred = new Map<number, [number, number][]>();
     for (const { flow, people } of lost.sort((a, b) => b.flow.time - a.flow.time)) {
+      // 鉄道から締め出された人は、もともと車ではない。
+      if (flow.rail) continue;
       const home = roadAt[flow.home];
       const job = roadAt[flow.job];
       const cars = people - board(home, job, people, left);

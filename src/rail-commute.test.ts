@@ -336,6 +336,26 @@ describe("渋滞とバス", () => {
     expect(result.states[id(2, 9)]).toBe(S.FULL);
   });
 
+  test.each([
+    ["鉄道に移って", true],
+    ["道路のまま", false],
+  ])("片方の職場へ%s通い続けても、混む職場への車を減らさない", (_, line) => {
+    const map = blank();
+    map[30].fill(T.ROAD, 9, 56);
+    for (const z of [28, 29, 31, 32]) map[z][30] = big; // 同じ道路に1,000人
+    map[29][9] = map[31][9] = T.INDUSTRIAL_L3; // 西に550人。道路で21、混むと通えない
+    map[31][55] = T.OFFICE_L3; // 東に312人。道路で25
+    station(map, p(31, 28), p(54, 28));
+    const rail = connect(emptyRail(), [p(31, 28), p(31, 17), p(54, 17), p(54, 28)]);
+    const result = planCommute({ map, rail: line ? rail : emptyRail() });
+    checkTotals(result);
+    // 西をあきらめた550人は、混雑の計算では車のまま。東の312人を差し引くと空いて見える。
+    expect(result.levels[id(20, 30)]).toBe(2);
+    expect(result.levels[id(45, 30)]).toBe(1);
+    expect(result.flows.map(({ job, workers }) => [job, workers])).toEqual([[id(55, 30), 312]]);
+    expect(result.railRiders).toBe(line ? 312 : 0);
+  });
+
   test("鉄道で行ける職場に空きがあれば、渋滞しても通える", () => {
     const { map, rail } = mixed([big, big, big, big], [T.OFFICE_L4, T.OFFICE_L4], 53);
     expect(planCommute({ map }).commuters).toBe(0);
