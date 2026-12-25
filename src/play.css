@@ -266,7 +266,11 @@ em {
   position: fixed;
   left: 50%;
   transform: translateX(-50%);
-  white-space: pre;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  /* 狭い画面では、語の途中ではなく空白で折り返す。 */
+  white-space: pre-wrap;
+  word-break: keep-all;
 }
 #notice {
   top: 143px;
