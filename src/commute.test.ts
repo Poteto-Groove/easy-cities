@@ -118,6 +118,51 @@ describe("通勤圏", () => {
     expect(commuteRate({ workers: 0, commuters: 0 })).toBeNull();
   });
 
+  test("つながっていない地域に職場を足しても、既存の地域の判定は変わらない", () => {
+    const map = blank();
+    for (let z = 8; z <= 16; z++) map[z][5] = map[z][15] = T.ROAD;
+    for (let z = 8; z <= 10; z++) map[z][16] = T.RESIDENTIAL_L2;
+    for (let z = 8; z <= 11; z++) map[z][14] = T.INDUSTRIAL_L1;
+    const homes = [8, 9, 10].map((z) => id(16, z));
+    const judge = () => {
+      const { states, factors } = planCommute({ map });
+      return homes.map((home) => [states[home], factors[home]]);
+    };
+    const before = judge();
+    for (let z = 8; z <= 11; z++) map[z][4] = T.COMMERCIAL_L1;
+    expect(judge()).toEqual(before);
+    for (let z = 8; z <= 11; z++) map[z][4] = T.EMPTY;
+    expect(judge()).toEqual(before);
+  });
+
+  test("独立した2つの地域は、片方だけの都市と同じ結果になる", () => {
+    const tiles = [T.EMPTY, T.ROAD, T.ROAD, T.LOCAL_ROAD, T.RESIDENTIAL_L1, T.RESIDENTIAL_L2];
+    const works = [T.COMMERCIAL_L1, T.INDUSTRIAL_L1, T.OFFICE_L1];
+    const pick = [...tiles, ...works];
+    for (let seed = 1; seed <= 30; seed++) {
+      const random = mulberry32(seed);
+      const west = blank();
+      const east = blank();
+      const both = blank();
+      // 間を10マス空け、どちらの道路にも歩いて届かないようにする。
+      for (let z = 0; z < both.length; z++)
+        for (let x = 0; x < 50; x++) {
+          if (x >= 20 && x < 30) continue;
+          both[z][x] = (x < 20 ? west : east)[z][x] = pick[Math.floor(random() * pick.length)];
+        }
+      const all = planCommute({ map: both });
+      const parts = [planCommute({ map: west }), planCommute({ map: east })];
+      expect(all.commuters).toBe(parts[0].commuters + parts[1].commuters);
+      for (let z = 0; z < both.length; z++)
+        for (let x = 0; x < 50; x++) {
+          if (x >= 20 && x < 30) continue;
+          const part = parts[x < 20 ? 0 : 1];
+          expect(all.states[id(x, z)]).toBe(part.states[id(x, z)]);
+          expect(all.factors[id(x, z)]).toBe(part.factors[id(x, z)]);
+        }
+    }
+  });
+
   test("道路を切ると通えず、斜めの接触ではつながらず、つなぎ直すと戻る", () => {
     const map = line(10);
     map[10][7] = T.EMPTY;
