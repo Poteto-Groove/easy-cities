@@ -416,7 +416,6 @@ export const COMMUTE_MODEL = {
   localTime: 2, // 細街路1マスの時間
   near: 20, // ここまでは通いやすい
   far: 40, // これを超えると通えない
-  rounds: 16, // 満員の職場から次の職場へ回す回数の上限
   farFactor: 0.6, // 遠い場所の住宅の成長倍率
   unreachableFactor: 0.2, // 通えない場所の住宅の成長倍率
 };

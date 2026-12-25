@@ -1,6 +1,6 @@
 import "./play.css";
 import { City, LEVELS } from "./city";
-import { CommuteState } from "./commute";
+import { commuteRate, CommuteState } from "./commute";
 import { World, river } from "./world";
 import { BUILDING_SIZES, BUILD_COSTS, isRoad, type MapSize } from "./constants";
 import { icon, art } from "./icons";
@@ -116,7 +116,7 @@ function stats() {
   const s = state(),
     r = s.lastReport,
     h = city.history;
-  const commute = city.commute();
+  const rate = commuteRate(city.commute());
   const max = Math.max(1, ...h.map((p) => p.population));
   const pts = h
     .map((p, i) => `${(i * 320) / Math.max(1, h.length - 1)},${70 - (66 * p.population) / max}`)
@@ -127,7 +127,7 @@ function stats() {
  <svg class="chart" viewBox="0 0 320 72"><polygon fill="#d3f5ed" points="0,72 ${pts} ${h.length > 1 ? 320 : 0},72"/><polyline fill="none" stroke="#009e87" stroke-width="2" points="${pts}"/></svg>
  <strong>働き手 ${fmt(workers)}人　求人 ${fmt(jobs)}人分</strong>
  <small>商業 ${fmt(commercial)}人分 ／ 業務 ${fmt(office)}人分 ／ 工業 ${fmt(industrial)}人分</small>
- <p>通勤圏内の働き手　${commute.workers ? Math.floor((100 * commute.commuters) / commute.workers) + "%" : "—"}</p>
+ <p>通勤圏内の働き手　${rate === null ? "—" : rate + "%"}</p>
  <p>税収 ¥${fmt(r.revenue)}　維持費 ¥${fmt(r.maintenance)}　被害 ¥${fmt(r.disaster)}<br>月間収支　${signed(r.net)} 円</p>
  <label>税率 <output id="taxVal">${city.tax}%</output><input type="range" id="tax" min="5" max="20" value="${city.tax}"></label>
  <label>公共予算 <output id="budgetVal">${city.budget}%</output><input type="range" id="budget" min="50" max="150" step="5" value="${city.budget}"></label>
