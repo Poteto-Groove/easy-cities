@@ -13,7 +13,7 @@
 | 建設、地図、成長 | [engine.ts](../src/engine.ts)、[constants.ts](../src/constants.ts) | `GameState` に地図と各種グリッド。`employment` と `officeDemand` はエンジン側の派生値 |
 | 細街路の自動生成 | [streets.ts](../src/streets.ts)、[city.ts](../src/city.ts) | streets は更新前の地図から今月分のマスを返すだけ。反映と停止条件は City、撤去したマスの記録はエンジンの `streetBlocks` |
 | 通勤圏・渋滞・バス・鉄道通勤 | [commute.ts](../src/commute.ts)、[rail-commute.ts](../src/rail-commute.ts)、[city.ts](../src/city.ts) | commute は地図と確定済みの路線から結果を返すだけ。rail-commute は2回までの乗換を含む候補を探し、commute が求人と区間ごとの席を一緒に割り当てる。成長倍率は City がエンジンの `housingFactors` に渡す。混雑した幹線の維持費も City が決算に加える。World も再構築のたびに計算し、レイヤーの色と車の速さに使う。保存しない |
-| 鉄道の線路と路線 | [rail.ts](../src/rail.ts)、[rail-editor.ts](../src/rail-editor.ts)、[rail-ui.ts](../src/rail-ui.ts)、[rail-usage.ts](../src/rail-usage.ts) | rail は経路、検証、分割、見積もり、保存形式の純粋関数。確定済みの `rail` はエンジンが持ち、差し替えで更新する。駅の撤去と焼失は `clearLot`、建設費と維持費は City が反映する。rail-editor は下書きと編集位置を扱い、「ひとつ戻す」で両方を戻す。確定まで都市を変えない。rail-ui は画面の表示と入力。rail-usage は混雑の段階と文言を決める |
+| 鉄道の線路と路線 | [rail.ts](../src/rail.ts)、[rail-editor.ts](../src/rail-editor.ts)、[rail-ui.ts](../src/rail-ui.ts)、[rail-usage.ts](../src/rail-usage.ts) | rail は経路、検証、分割、見積もり、保存形式の純粋関数。確定済みの `rail` はエンジンが持ち、差し替えで更新する。駅の撤去と焼失は `clearLot`、建設費と維持費は City が反映する。rail-editor は下書きと編集位置を扱い、「ひとつ戻す」で両方を戻す。確定まで都市を変えない。rail-ui は画面の表示と入力。rail-usage は混雑の段階、運行規模を変えたときの比較、文言を決める。運行規模の試算と確定は City の `tryService` と `setService` が受け持ち、試算した前提が変わっていれば確定しない |
 | 保存と検証 | [city.ts](../src/city.ts)、[storage.ts](../src/storage.ts) | 3D固有の保存項目は City、共通の状態変換とグリッドの復元は storage |
 | 表示、座標、地形 | [world.ts](../src/world.ts)、[models.ts](../src/models.ts) | `World` が Three.js のシーンを所有。`building` が敷地ごとに形状を出力 |
 | 道路上の移動 | [traffic.ts](../src/traffic.ts)、[rng.ts](../src/rng.ts) | 経路と混雑は道路と施設の配置から再構築。車両の現在位置は保存しない |
@@ -40,7 +40,7 @@
 
 | キー | 扱い |
 | --- | --- |
-| `easy-cities-3d-v2` | 現行版の1都市。`autoStreets` と `streetBlocks` がない旧データは自動生成OFF、`rail` がない旧データは路線なしで開く。`rail` は独自の版番号を持ち、読めない版なら鉄道の編集を止めて元のまま書き戻す。手動保存、3か月ごと、`pagehide` で上書き |
+| `easy-cities-3d-v2` | 現行版の1都市。`autoStreets` と `streetBlocks` がない旧データは自動生成OFF、`rail` がない旧データは路線なしで開く。`rail` は独自の版番号（現在は2）を持ち、版1は全路線を標準の運行で開く。読めない版なら鉄道の編集を止めて元のまま書き戻す。手動保存、3か月ごと、`pagehide` で上書き |
 | `easy-cities-3d-v1` | 求人を含む人口履歴がある3D初版。現行版は読み書きしない |
 
 保存先はブラウザのオリジンごとに分かれる。読み込み失敗時は新しい都市で開始するため、復元失敗の試験は別ポートかモックで行う。新たな保存項目は、旧データで欠けた場合と不正値の場合を分けて検証する。

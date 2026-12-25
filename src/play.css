@@ -367,6 +367,34 @@ em {
 .rail-row > [data-drop] {
   flex: none;
 }
+.service-options {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.service-options small {
+  color: inherit;
+}
+.service-actions {
+  position: sticky;
+  bottom: -26px;
+  margin: 0 0 -26px;
+  padding: 10px 0 20px;
+  background: #fff;
+}
+.service-table {
+  width: 100%;
+  margin-top: 12px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.service-table th,
+.service-table td {
+  padding: 6px 4px;
+  border-bottom: 1px solid #dbe6ea;
+  text-align: left;
+  vertical-align: top;
+}
 .rail-usage {
   display: grid;
   gap: 2px;

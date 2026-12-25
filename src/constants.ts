@@ -456,6 +456,13 @@ export const COMFORT_MODEL = {
 
 // 鉄道。長さは駅の中心どうしを結ぶ格子1マス単位。
 export const RAIL_MODEL = {
+  // 路線ごとの運行規模。seats は隣り合う駅の間を1か月に片方向で運べる人数、
+  // upkeep は1マスごとの維持費への追加（月額、公共予算の補正前）
+  services: [
+    { name: "標準", seats: 800, upkeep: 0 },
+    { name: "増発", seats: 1200, upkeep: 5 },
+    { name: "最大", seats: 1600, upkeep: 10 },
+  ],
   minStations: 2, // 路線を引くのに必要な駅の数
   buildCost: 600, // 新設する1マスごとの建設費。撤去しても返金しない
   upkeep: 15, // 1マスごとの月額維持費（公共予算の補正前）
@@ -464,7 +471,6 @@ export const RAIL_MODEL = {
   transferTime: 4, // 乗換1回にかかる時間。次の乗車を含む
   maxTransfers: 2, // 乗換の上限
   tilesPerTime: 2, // 時間1で進む線路の長さ（マス）。端数は全区間を足して一度だけ切り上げる
-  seats: 800, // 隣り合う駅の間を、1か月に片方向で運べる人数
   busyRate: 80, // 定員のこの割合（%）から、混雑として色を変える
   deckHeight: 1.35, // 桁の下端。空港以外の建物は桁に届かない
   deckWidth: 0.22, // これより広いと、線路脇の高層建物に当たる

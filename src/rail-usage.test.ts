@@ -13,7 +13,12 @@ import {
   usageText,
 } from "./rail-usage";
 
-const use = (riders: number, denied = 0, rerouted = 0) => ({ riders, denied, rerouted });
+const use = (riders: number, denied = 0, rerouted = 0, seats = 800) => ({
+  seats,
+  riders,
+  denied,
+  rerouted,
+});
 
 describe("混み具合", () => {
   test.each([
@@ -24,6 +29,20 @@ describe("混み具合", () => {
     [800, 100, 2],
   ])("%i人は %i%% で、段階は %i", (riders, rate, level) => {
     expect([crowdRate(use(riders)), crowding(use(riders))]).toEqual([rate, level]);
+  });
+
+  test.each([
+    [1200, 959, 79, 0],
+    [1200, 960, 80, 1],
+    [1200, 1199, 99, 1],
+    [1200, 1200, 100, 2],
+    [1600, 1279, 79, 0],
+    [1600, 1280, 80, 1],
+    [1600, 1599, 99, 1],
+    [1600, 1600, 100, 2],
+  ])("定員%iでは、%i人が %i%% で段階 %i", (seats, riders, rate, level) => {
+    const section = use(riders, 0, 0, seats);
+    expect([crowdRate(section), crowding(section)]).toEqual([rate, level]);
   });
 
   test("満員の手前は、100%とも満員とも書かない", () => {
@@ -54,7 +73,14 @@ test("線路の敷かれた向きによらず、停車順の向きで示す", ()
     { id: 1, from: a, to: b, via: [], path: [a, b] },
     { id: 2, from: c, to: b, via: [], path: [c, b] },
   ];
-  const line: RailLine = { id: 1, name: "", color: "", stops: [a, b, c], tracks: [1, 2] };
+  const line: RailLine = {
+    id: 1,
+    name: "",
+    color: "",
+    stops: [a, b, c],
+    tracks: [1, 2],
+    service: 0,
+  };
   const railSections: Commute["railSections"] = new Map([
     [1, [use(300), use(10)]],
     [2, [use(20), use(800, 40, 5)]],

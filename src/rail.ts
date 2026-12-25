@@ -18,6 +18,8 @@ export type RailLine = {
   color: string;
   stops: RailPoint[];
   tracks: number[];
+  /** 運行規模。RAIL_MODEL.services の番号。 */
+  service: number;
 };
 export type Rail = {
   nextTrack: number;
@@ -40,7 +42,8 @@ export type RailDraft = {
 export type RailFault = "station" | "stop" | "point" | "route";
 type Planned = { path: RailPoint[] } | { fault: RailFault };
 
-const RAIL_VERSION = 1;
+/** 版1には運行規模がなく、すべて標準として読む。 */
+const RAIL_VERSION = 2;
 export const NAME_LIMIT = 24;
 export const emptyRail = (): Rail => ({ nextTrack: 1, nextLine: 1, tracks: [], lines: [] });
 export const samePoint = (a: RailPoint, b: RailPoint) => a.x === b.x && a.z === b.z;
@@ -387,7 +390,8 @@ export function viaIndex({ path, via }: DraftTrack, point: RailPoint): number {
 
 /** 新設する辺だけを数えた建設費と、確定後の長さ。 */
 export function quoteDraft(rail: Rail, draft: RailDraft) {
-  const own = new Set(rail.lines.find((l) => l.id === draft.id)?.tracks);
+  const line = rail.lines.find((l) => l.id === draft.id);
+  const own = new Set(line?.tracks);
   const before = rail.tracks.filter((t) => own.has(t.id));
   const built = new Set(before.flatMap(trackEdges));
   const added = draft.tracks.flatMap(trackEdges).filter((e) => !built.has(e)).length;
@@ -397,13 +401,30 @@ export function quoteDraft(rail: Rail, draft: RailDraft) {
     length,
     added,
     cost: added * RAIL_MODEL.buildCost,
-    upkeepChange: change * RAIL_MODEL.upkeep,
+    upkeepChange: change * serviceUpkeep(line?.service ?? 0),
   };
 }
 
-/** 線路の長さごとの維持費。路線の本数では増えない。 */
-export const railUpkeep = (rail: Rail) =>
-  rail.tracks.reduce((sum, t) => sum + trackLength(t), 0) * RAIL_MODEL.upkeep;
+/** ある運行規模での、線路1マスの維持費（月額）。 */
+export const serviceUpkeep = (service: number) =>
+  RAIL_MODEL.upkeep + RAIL_MODEL.services[service].upkeep;
+
+/** 線路の長さと運行規模による、1路線の維持費。両方向の分を含む。 */
+export function lineUpkeep(rail: Pick<Rail, "tracks">, line: RailLine, service = line.service) {
+  const own = new Set(line.tracks);
+  const length = rail.tracks.reduce((sum, t) => sum + (own.has(t.id) ? trackLength(t) : 0), 0);
+  return length * serviceUpkeep(service);
+}
+
+/** 線路は路線の間で共有しないため、路線ごとの合計が全体の維持費になる。 */
+export const railUpkeep = (rail: Pick<Rail, "tracks" | "lines">) =>
+  rail.lines.reduce((sum, line) => sum + lineUpkeep(rail, line), 0);
+
+/** 1路線の運行規模だけを変える。 */
+export const setService = (rail: Rail, lineId: number, service: number): Rail => ({
+  ...rail,
+  lines: rail.lines.map((line) => (line.id === lineId ? { ...line, service } : line)),
+});
 
 /** 今の地図で成り立たない区間。 */
 export function draftFaults(
@@ -420,7 +441,8 @@ export function draftFaults(
 /** 検証済みの下書きを反映する。どの路線も使わない線路は残さない。 */
 export function applyDraft(rail: Rail, draft: RailDraft): Rail {
   let { nextTrack, nextLine } = rail;
-  const own = new Set(rail.lines.find((l) => l.id === draft.id)?.tracks);
+  const current = rail.lines.find((l) => l.id === draft.id);
+  const own = new Set(current?.tracks);
   const built = draft.tracks.map((t) => ({ ...t, id: t.id ?? nextTrack++ }));
   const line: RailLine = {
     id: draft.id ?? nextLine++,
@@ -428,6 +450,7 @@ export function applyDraft(rail: Rail, draft: RailDraft): Rail {
     color: draft.color,
     stops: draft.stops,
     tracks: built.map((t) => t.id),
+    service: current?.service ?? 0,
   };
   return {
     nextTrack,
@@ -501,8 +524,8 @@ export type RailLoad = {
   rail: Rail;
   /** 読めない新しい版。編集せず、保存時に元のまま書き戻す。 */
   foreign: unknown;
-  /** 切断した区間と、除外した路線の数。 */
-  dropped: { tracks: number; lines: number };
+  /** 切断した区間、除外した路線、標準に戻した運行規模の数。 */
+  dropped: { tracks: number; lines: number; services: number };
 };
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -523,11 +546,12 @@ function readPoints(v: unknown): RailPoint[] | null {
 }
 
 export function readRail(raw: unknown, map: readonly number[][]): RailLoad {
-  const dropped = { tracks: 0, lines: 0 };
+  const dropped = { tracks: 0, lines: 0, services: 0 };
   if (raw === undefined) return { rail: emptyRail(), foreign: undefined, dropped };
   if (!isRecord(raw))
-    return { rail: emptyRail(), foreign: undefined, dropped: { tracks: 0, lines: 1 } };
-  if (raw.version !== RAIL_VERSION) return { rail: emptyRail(), foreign: raw, dropped };
+    return { rail: emptyRail(), foreign: undefined, dropped: { ...dropped, lines: 1 } };
+  if (raw.version !== 1 && raw.version !== RAIL_VERSION)
+    return { rail: emptyRail(), foreign: raw, dropped };
 
   const sites = railSites(map);
   const rawTracks = list(raw.tracks).filter(isRecord);
@@ -570,6 +594,8 @@ export function readRail(raw: unknown, map: readonly number[][]): RailLoad {
       typeof value.color === "string" && /^#[0-9a-f]{6}$/i.test(value.color)
         ? value.color
         : RAIL_MODEL.colors[0];
+    const known = RAIL_MODEL.services.findIndex((_, i) => i === value.service);
+    const service = raw.version === 1 ? 0 : Math.max(0, known);
     let part: RailLine | null = null;
     let kept = 0;
     ids.forEach((trackId, i) => {
@@ -604,10 +630,11 @@ export function readRail(raw: unknown, map: readonly number[][]): RailLoad {
       lineIds.add(id);
       names.add(label);
       kept++;
-      part = { id, name: label, color, stops: [a, b], tracks: [track.id] };
+      part = { id, name: label, color, stops: [a, b], tracks: [track.id], service };
       lines.push(part);
     });
     if (!kept) dropped.lines++;
+    else if (raw.version !== 1 && known < 0) dropped.services++;
   }
   return { rail: { nextTrack, nextLine, tracks, lines }, foreign: undefined, dropped };
 }

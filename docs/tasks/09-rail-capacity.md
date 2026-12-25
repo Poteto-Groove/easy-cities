@@ -2,7 +2,7 @@
 
 [④-1 建設と保存](06-railway.md) ｜ [④-2 直通通勤](08-rail-commuting.md) ｜ [渋滞とバス](05-congestion.md) ｜ [長期計画](../LONG_TERM_ROADMAP.md)
 
-④-2 は[統合済み](https://github.com/Poteto-Groove/easy-cities/commit/ee027f88ffc9bbfbad906ede5fce9a3e1b7e4a08)。**④-3 は実装済み・レビュー待ち（2026-12-26、`feat/rail-capacity`）。** Codex がレビューする。
+④-2 は[統合済み](https://github.com/Poteto-Groove/easy-cities/commit/ee027f88ffc9bbfbad906ede5fce9a3e1b7e4a08)。**④-3 も[統合済み](https://github.com/Poteto-Groove/easy-cities/commit/a4e47a6)（2026-12-26、PR #12）。** 定員は、④-4 から[路線ごとの運行規模](10-rail-service.md)で変わる。
 
 ## 何を遊べるようにするか
 
