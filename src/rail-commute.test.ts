@@ -4,6 +4,7 @@ import { CommuteState as S, allot, planCommute, type Choice, type Commute } from
 import { JOB_CAPACITY, RAIL_MODEL, TileType as T } from "./constants";
 import { cutTrack, emptyRail, removeLine, trackLength, type Rail, type RailPoint } from "./rail";
 import { railCommute, type Walk } from "./rail-commute";
+import { sectionUsage } from "./rail-usage";
 import { mulberry32 } from "./rng";
 
 const N = 64;
@@ -431,6 +432,26 @@ describe("定員", () => {
     // 線路の向きを逆に敷いても、向きを取り違えない。
     const back = plan(map, connect(emptyRail(), [B, A]));
     expect(back.railSections.get(1)).toEqual(both.railSections.get(1));
+  });
+
+  test.each([
+    ["住民も求人もない", [], []],
+    ["住民だけの", [mid], []],
+    ["求人だけの", [], [office]],
+  ])("%s街でも、確定済みの線路は両方向0人とし、新しい区間と区別する", (_, homes, works) => {
+    const map = blank();
+    town(map, A, homes);
+    town(map, B, [], works);
+    station(map, C);
+    const rail = connect(emptyRail(), [A, B], [B, C]);
+    const result = plan(map, rail);
+    const none = { riders: 0, denied: 0, rerouted: 0 };
+    expect([...result.railSections]).toEqual([
+      [1, [none, none]],
+      [2, [none, none]],
+    ]);
+    expect(sectionUsage({ from: A, id: 1 }, A, result)).toEqual([none, none]);
+    expect(sectionUsage({ from: C, id: null }, C, result)).toBeNull();
   });
 
   test("途中の駅で空いた席に乗れる", () => {

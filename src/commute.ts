@@ -194,7 +194,11 @@ export function planCommute({ map, allowed, rail }: CommuteSite): Commute {
   const levels = new Uint8Array(n * n);
   const jams = { trunk: 0, local: 0 };
   const lineRiders = new Map(rail?.lines.map(({ id }) => [id, 0]));
-  const railSections: Commute["railSections"] = new Map();
+  // 誰も乗らない線路も0人として返し、確定前の線路と区別できるようにする。
+  const unused = (): RailSection => ({ riders: 0, denied: 0, rerouted: 0 });
+  const railSections: Commute["railSections"] = new Map(
+    rail?.tracks.map(({ id }) => [id, [unused(), unused()]]),
+  );
   const inside = (x: number, z: number) => x >= 0 && z >= 0 && x < n && z < n;
 
   // 地図の大半は道路ではないため、道路だけに番号を振って計算する。番号はマス番号の昇順。
@@ -660,9 +664,8 @@ export function planCommute({ map, allowed, rail }: CommuteSite): Commute {
     }
   trains?.sections.forEach(({ track, along }, i) => {
     const [ahead, back] = [i * 2, i * 2 + 1].map((at) => ({
+      ...unused(),
       riders: RAIL_MODEL.seats - plan.places[at],
-      denied: 0,
-      rerouted: 0,
       ...plan.denied.get(at),
     }));
     railSections.set(track, along ? [ahead, back] : [back, ahead]);
