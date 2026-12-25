@@ -20,6 +20,13 @@ function corridor(homes: number, road = T.ROAD) {
   map[9].fill(T.OFFICE_L4, 26, 31); // 余裕込み3,750人
   return map;
 }
+/** 128マス四方の南北の幹線と、その途中の住宅3軒（働き手750人）。 */
+function avenue() {
+  const map = Array.from({ length: 128 }, () => Array<number>(128).fill(T.EMPTY));
+  for (let z = 12; z <= 95; z++) map[z][15] = T.ROAD;
+  for (let z = 45; z <= 47; z++) map[z][16] = T.RESIDENTIAL_L4;
+  return map;
+}
 const station = (map: number[][], x: number, z: number) => {
   for (const row of [z, z + 1]) map[row].fill(T.STATION, x, x + 2);
 };
@@ -77,6 +84,18 @@ describe("渋滞", () => {
     expect(red(after)).toBeLessThan(red(before));
   });
 
+  test("空いていても通えない距離の職場を足しても、混雑と通勤者は変わらない", () => {
+    const map = avenue();
+    map[12][16] = T.OFFICE_L4;
+    const before = planCommute({ map });
+    expect(before.jams.trunk).toBeGreaterThan(0);
+    map[95][16] = T.OFFICE_L4; // 住宅から48マス以上
+    const after = planCommute({ map });
+    expect(after.commuters).toBe(before.commuters);
+    expect(after.flows).toEqual(before.flows);
+    expect(after.levels).toEqual(before.levels);
+  });
+
   test("混んだ道路では車が遅くなり、歩く人は変わらない", () => {
     const engine = new City(false, "small").engine;
     engine.state.map = corridor(4);
@@ -130,6 +149,41 @@ describe("通勤のバス", () => {
     cut[10][15] = T.EMPTY;
     const result = planCommute({ map: cut });
     expect([result.riders, result.commuters]).toEqual([0, 0]);
+  });
+
+  test("住宅と職場の間に駅を足しても、バスの利用者は減らない", () => {
+    const map = avenue();
+    map[55][16] = T.OFFICE_L4;
+    station(map, 13, 38);
+    station(map, 13, 62);
+    const before = planCommute({ map }).riders;
+    expect(before).toBe(200);
+    station(map, 13, 50); // 住宅と職場の両方から最寄りになる
+    const result = planCommute({ map });
+    expect(result.riders).toBeGreaterThanOrEqual(before);
+    expect(result.riders).toBe(riders(result));
+  });
+
+  test("席が足りないときは、遠くへ通う人から乗る", () => {
+    const map = avenue();
+    map[45][16] = map[46][16] = T.RESIDENTIAL_L3; // 働き手は2軒で200人、残る1軒が250人
+    map[52][16] = T.OFFICE_L2; // 近い職場。余裕込み100人
+    map[64][16] = T.OFFICE_L4;
+    station(map, 13, 45);
+    station(map, 13, 56); // 住宅からは遠く、両方の職場に近い
+    const { flows } = planCommute({ map });
+    const near = flows.filter(({ job }) => job < 60 * 128);
+    const far = flows.filter(({ job }) => job >= 60 * 128);
+    expect(near.reduce((sum, flow) => sum + flow.workers, 0)).toBe(100);
+    expect(near.reduce((sum, flow) => sum + flow.riders, 0)).toBe(0);
+    expect(far.reduce((sum, flow) => sum + flow.riders, 0)).toBe(200);
+  });
+
+  test("駅が1つだけなら、住宅と職場の両方に近くてもバスは走らない", () => {
+    const map = avenue();
+    map[55][16] = T.OFFICE_L4;
+    station(map, 13, 50);
+    expect(planCommute({ map }).riders).toBe(0);
   });
 
   test("隣り合う2つの駅は別々の定員を持つ", () => {

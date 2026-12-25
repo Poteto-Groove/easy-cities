@@ -109,18 +109,17 @@ export function planCommute({ map, allowed }: CommuteSite): Commute {
       if (access[next] < 0) access[next] = road;
     });
   });
-  const second: [number, number][] = [];
   roads.forEach((id, road) => {
     const x = id % n;
     const z = Math.floor(id / n);
     for (const [dx, dz] of DIRECTIONS) {
       if (!inside(x + dx, z + dz) || (allowed && !allowed(x + dx, z + dz))) continue;
-      for (const [ex, ez] of DIRECTIONS)
-        if (inside(x + dx + ex, z + dz + ez))
-          second.push([(z + dz + ez) * n + x + dx + ex, road]);
+      for (const [ex, ez] of DIRECTIONS) {
+        const id = (z + dz + ez) * n + x + dx + ex;
+        if (inside(x + dx + ex, z + dz + ez) && access[id] < 0) access[id] = road;
+      }
     }
   });
-  for (const [id, road] of second) if (access[id] < 0) access[id] = road;
 
   const homes = new Map<number, number>();
   const jobs = new Map<number, number>();
@@ -161,42 +160,54 @@ export function planCommute({ map, allowed }: CommuteSite): Commute {
     listed[network[job]] = before + capacity;
     jobs.set(job, Math.floor((before + capacity) * slack) - Math.floor(before * slack));
   }
-  // 駅に接する道路から広げ、最寄りの駅を選ぶ。同じ近さなら番号の小さい駅を選ぶ。
-  const stopAt = new Int32Array(roads.length).fill(-1);
+  // 道路ごとに、バスを使える範囲の駅を近い順に並べる。同じ近さなら番号の小さい駅を先にする。
+  const stopsAt: { stop: number; distance: number }[][] = roads.map(() => []);
+  const reached = new Int32Array(roads.length).fill(-1);
   const seats: number[] = [];
   const platforms = new Set<number>();
-  let ring: number[] = [];
   for (const id of stations) {
     if (platforms.has(id)) continue;
     const { width, height } = BUILDING_SIZES[TileType.STATION];
-    const doors: number[] = [];
+    const stop = seats.length;
+    let ring: number[] = [];
+    const arrive = (road: number, distance: number, to: number[]) => {
+      if (road < 0 || reached[road] === stop) return;
+      reached[road] = stop;
+      stopsAt[road].push({ stop, distance });
+      to.push(road);
+    };
     for (let dz = 0; dz < height; dz++)
       for (let dx = 0; dx < width; dx++) {
         const x = (id % n) + dx;
         const z = Math.floor(id / n) + dz;
         platforms.add(z * n + x);
         for (const [ex, ez] of DIRECTIONS)
-          if (inside(x + ex, z + ez)) doors.push(roadAt[(z + ez) * n + x + ex]);
+          if (inside(x + ex, z + ez)) arrive(roadAt[(z + ez) * n + x + ex], 0, ring);
       }
-    if (!doors.some((road) => road >= 0)) continue;
-    for (const road of doors)
-      if (road >= 0 && stopAt[road] < 0) {
-        stopAt[road] = seats.length;
-        ring.push(road);
-      }
+    if (!ring.length) continue;
     seats.push(busSeats);
+    for (let distance = 1; distance <= busReach; distance++) {
+      const outer: number[] = [];
+      for (const road of ring)
+        for (let side = 0; side < 4; side++) arrive(links[road * 4 + side], distance, outer);
+      ring = outer;
+    }
   }
-  for (let step = 0; step < busReach; step++) {
-    const outer: number[] = [];
-    for (const road of ring)
-      for (let side = 0; side < 4; side++) {
-        const next = links[road * 4 + side];
-        if (next < 0 || stopAt[next] >= 0) continue;
-        stopAt[next] = stopAt[road];
-        outer.push(next);
-      }
-    ring = outer;
-  }
+  for (const stops of stopsAt) if (stops.length > 1) stops.sort((a, b) => a.distance - b.distance);
+  /** 職場側に別の駅がある駅へ、近い順に定員まで乗せる。left を減らし、乗れた人数を返す。 */
+  const board = (home: number, job: number, people: number, left: number[]) => {
+    const exits = stopsAt[job];
+    if (!exits.length) return 0;
+    let aboard = 0;
+    for (const { stop } of stopsAt[home]) {
+      if (exits.length === 1 && exits[0].stop === stop) continue;
+      const taken = Math.min(people - aboard, left[stop]);
+      left[stop] -= taken;
+      aboard += taken;
+      if (aboard === people) break;
+    }
+    return aboard;
+  };
 
   const capacity = seats.length * busSeats;
   // 住民も求人もない都市では、最初の住宅を妨げない。
@@ -214,20 +225,20 @@ export function planCommute({ map, allowed }: CommuteSite): Commute {
       seats: capacity,
     };
 
-  /** 渋滞の段階を固定して、limit までの時間で通う人の行き先と道路ごとの交通量を求める。 */
-  const assign = (congestion: Uint8Array, people = homes, limit = far) => {
+  /** 渋滞の段階を固定して、全員の行き先と道路ごとの交通量を求める。 */
+  const assign = (congestion: Uint8Array, people = homes) => {
     // 空きのある最寄りの職場と、そこまでの時間。同じ時間なら番号の小さい職場を選ぶ。
     const vacancies = new Map(jobs);
     const flows: CommuteFlow[] = [];
     const cost = trunk.map((main, road) => (main ? trunkTime : localTime) * congestion[road]);
     const volume = new Float64Array(roads.length);
-    const left = [...seats];
-    let riders = 0;
-    const time = new Int32Array(roads.length).fill(limit + 1);
+    // バスに乗れるかもしれない人。全員の行き先が決まってから乗せる。
+    const queue: { flow: CommuteFlow; home: number; job: number; route: number[] }[] = [];
+    const time = new Int32Array(roads.length).fill(far + 1);
     const target = new Int32Array(roads.length).fill(-1);
     // 職場へ向かって次に通る道路。
     const via = new Int32Array(roads.length).fill(-1);
-    const buckets: number[][] = Array.from({ length: limit + 1 }, () => []);
+    const buckets: number[][] = Array.from({ length: far + 1 }, () => []);
     const offer = (road: number, arrival: number, job: number, from: number) => {
       if (arrival < time[road]) {
         time[road] = arrival;
@@ -241,12 +252,12 @@ export function planCommute({ map, allowed }: CommuteSite): Commute {
     };
     /** 近い順に確定しながら、通える時間内の道路へ広げる。 */
     const spread = () => {
-      for (let now = 0; now <= limit; now++) {
+      for (let now = 0; now <= far; now++) {
         for (const road of buckets[now]) {
           if (time[road] !== now) continue;
           for (let side = 0; side < 4; side++) {
             const next = links[road * 4 + side];
-            if (next >= 0 && now + cost[next] <= limit)
+            if (next >= 0 && now + cost[next] <= far)
               offer(next, now + cost[next], target[road], road);
           }
         }
@@ -257,7 +268,7 @@ export function planCommute({ map, allowed }: CommuteSite): Commute {
     const release = (closed: readonly number[]) => {
       const area: number[] = [];
       const clear = (road: number) => {
-        time[road] = limit + 1;
+        time[road] = far + 1;
         target[road] = -1;
         area.push(road);
       };
@@ -275,7 +286,7 @@ export function planCommute({ map, allowed }: CommuteSite): Commute {
       for (const road of area)
         for (let side = 0; side < 4; side++) {
           const next = links[road * 4 + side];
-          if (next >= 0 && target[next] >= 0 && time[next] + cost[road] <= limit)
+          if (next >= 0 && target[next] >= 0 && time[next] + cost[road] <= far)
             edge.push([road, time[next] + cost[road], target[next], next]);
         }
       for (const [road, arrival, job, from] of edge) offer(road, arrival, job, from);
@@ -310,21 +321,21 @@ export function planCommute({ map, allowed }: CommuteSite): Commute {
         seated.set(job, after);
         const moved = after - before;
         if (moved) {
-          // 別々の駅の近くを行き来する人は、定員までバスに乗る。あふれた人は車で道路を通る。
-          const stop = stopAt[home];
-          const bus =
-            stop >= 0 && stopAt[job] >= 0 && stopAt[job] !== stop ? Math.min(moved, left[stop]) : 0;
-          if (bus) left[stop] -= bus;
-          riders += bus;
-          commuters += moved;
-          flows.push({
+          const flow = {
             home: roads[home],
             job: roads[job],
             workers: moved,
-            riders: bus,
+            riders: 0,
             time: time[home],
-          });
-          if (moved > bus) for (let at = home; at >= 0; at = via[at]) volume[at] += moved - bus;
+          };
+          flows.push(flow);
+          commuters += moved;
+          if (stopsAt[home].length && stopsAt[job].length) {
+            // 職場が満員になると via が書き換わるため、今の道順を控えておく。
+            const route: number[] = [];
+            for (let at = home; at >= 0; at = via[at]) route.push(at);
+            queue.push({ flow, home, job, route });
+          } else for (let at = home; at >= 0; at = via[at]) volume[at] += moved;
         }
         if (people > moved) waiting.push([home, people - moved]);
       }
@@ -332,7 +343,67 @@ export function planCommute({ map, allowed }: CommuteSite): Commute {
       release(closed);
       pending = waiting.filter(([home]) => target[home] >= 0);
     }
-    return { time, reachable, flows, commuters, riders, volume };
+    /** 遠くへ通う人から定員までバスに乗せ、あふれた人を車として道路に流す。 */
+    const ride = (left: number[]) => {
+      let riders = 0;
+      for (const { flow, home, job, route } of queue.sort((a, b) => b.flow.time - a.flow.time)) {
+        flow.riders = board(home, job, flow.workers, left);
+        riders += flow.riders;
+        const cars = flow.workers - flow.riders;
+        if (cars) for (const road of route) volume[road] += cars;
+      }
+      return riders;
+    };
+    return { time, reachable, flows, commuters, volume, ride };
+  };
+  /** 行き先を固定した車を、渋滞の段階を入れた最短の道に流して volume に足す。 */
+  const detour = (
+    congestion: Uint8Array,
+    trips: ReadonlyMap<number, readonly [number, number][]>,
+    volume: Float64Array,
+  ) => {
+    // 空いた道路で far 以内の道なので、すべてが3倍に混んでもこの時間で着く。
+    const limit = far * 3;
+    const cost = trunk.map((main, road) => (main ? trunkTime : localTime) * congestion[road]);
+    const time = new Int32Array(roads.length).fill(limit + 1);
+    const via = new Int32Array(roads.length).fill(-1);
+    const awaited = new Uint8Array(roads.length);
+    const buckets: number[][] = Array.from({ length: limit + 1 }, () => []);
+    for (const [job, cars] of trips) {
+      let remaining = 0;
+      for (const [home] of cars) {
+        if (!awaited[home]) remaining++;
+        awaited[home] = 1;
+      }
+      const touched = [job];
+      time[job] = 0;
+      via[job] = -1;
+      buckets[0].push(job);
+      for (let now = 0; now <= limit; now++) {
+        // 全員の道が決まったら、残りは次の職場のために空にするだけでよい。
+        for (const road of remaining ? buckets[now] : []) {
+          if (time[road] !== now) continue;
+          if (awaited[road]) {
+            awaited[road] = 0;
+            remaining--;
+          }
+          for (let side = 0; side < 4; side++) {
+            const next = links[road * 4 + side];
+            if (next < 0) continue;
+            const arrival = now + cost[next];
+            if (arrival > limit || arrival >= time[next]) continue;
+            if (time[next] > limit) touched.push(next);
+            time[next] = arrival;
+            via[next] = road;
+            buckets[arrival].push(next);
+          }
+        }
+        buckets[now].length = 0;
+      }
+      for (const [home, people] of cars)
+        for (let at = home; at >= 0; at = via[at]) volume[at] += people;
+      for (const road of touched) time[road] = limit + 1;
+    }
   };
   const measure = (volume: Float64Array) =>
     Uint8Array.from(volume, (people, road) => {
@@ -344,17 +415,44 @@ export function planCommute({ map, allowed }: CommuteSite): Commute {
   // 前月の結果を引き継がないため、同じ地図なら同じ結果になり、判定が毎月揺れない。
   const free = assign(new Uint8Array(roads.length).fill(1));
   let plan = free;
+  let riders = free.ride([...seats]);
   let congestion = measure(free.volume);
   if (congestion.some((level) => level > 1)) {
-    // 渋滞で通えなくなる人も道路を通りたい人数に含める。除くと、混む道路ほど空いて見える。
     const wanting = new Map<number, number>();
     for (const { home, workers: people } of free.flows)
       wanting.set(roadAt[home], (wanting.get(roadAt[home]) ?? 0) + people);
-    const detour = assign(congestion, wanting, far * 3);
-    congestion = measure(detour.volume.map((people, road) => (people + free.volume[road]) / 2));
+    const { flows: kept, volume, ride } = assign(congestion, wanting);
+    // 渋滞で通えなくなる人も、通うはずだった職場まで混雑を避けて走る車に数える。
+    // 除くと混む道路ほど空いて見え、別の職場へ流すと誰も通わない職場を足すだけで渋滞が消える。
+    const staying = new Map<number, number>();
+    for (const { home, workers: people } of kept)
+      staying.set(home, (staying.get(home) ?? 0) + people);
+    const lost: { flow: CommuteFlow; people: number }[] = [];
+    for (const flow of free.flows) {
+      const waiting = staying.get(flow.home) ?? 0;
+      const still = Math.min(flow.workers, waiting);
+      if (still) staying.set(flow.home, waiting - still);
+      if (flow.workers > still) lost.push({ flow, people: flow.workers - still });
+    }
+    // 通えなくなるほど遠い人が先に乗る。
+    const left = [...seats];
+    const deterred = new Map<number, [number, number][]>();
+    for (const { flow, people } of lost.sort((a, b) => b.flow.time - a.flow.time)) {
+      const home = roadAt[flow.home];
+      const job = roadAt[flow.job];
+      const cars = people - board(home, job, people, left);
+      if (!cars) continue;
+      const trips = deterred.get(job);
+      if (trips) trips.push([home, cars]);
+      else deterred.set(job, [[home, cars]]);
+    }
+    ride(left);
+    detour(congestion, deterred, volume);
+    congestion = measure(volume.map((people, road) => (people + free.volume[road]) / 2));
     plan = assign(congestion);
+    riders = plan.ride([...seats]);
   }
-  const { time, flows, commuters, riders } = plan;
+  const { time, flows, commuters } = plan;
   roads.forEach((id, road) => {
     levels[id] = congestion[road];
     if (congestion[road] > 1) jams[trunk[road] ? "trunk" : "local"]++;
