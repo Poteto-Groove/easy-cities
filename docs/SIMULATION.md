@@ -1,6 +1,6 @@
 # 都市の成長と経営
 
-対象は `9e04582` に[通勤圏](tasks/04-commuting.md)と[渋滞・バス](tasks/05-congestion.md)を加えた版（保存キー `easy-cities-3d-v2`）。以降の数値はこの版の実装値。2D版の仕様や旧試作の数値とは異なる。
+対象は `74ad141`（[通勤圏](tasks/04-commuting.md)、[渋滞・バス](tasks/05-congestion.md)、[鉄道の建設](tasks/06-railway.md)を含む。保存キー `easy-cities-3d-v2`）。以降の数値はこの版の実装値。2D版の仕様や旧試作の数値とは異なる。
 
 ## 最初の1か月を読む
 

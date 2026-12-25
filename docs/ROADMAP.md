@@ -2,7 +2,7 @@
 
 目標は、プレイヤーが幹線道路や鉄道で発展の方向を決め、郊外の住宅街が育ち、複数の街がつながる過程を楽しめる都市経営ゲームにすること。
 
-**2026-12-25 時点の基準は `dev/easy-cities-3d` の `2dc9a41`。** 都市成長（[PR #1](https://github.com/Poteto-Groove/easy-cities/pull/1)・[PR #3](https://github.com/Poteto-Groove/easy-cities/pull/3)）、細街路（[PR #4](https://github.com/Poteto-Groove/easy-cities/pull/4)）、[通勤圏](https://github.com/Poteto-Groove/easy-cities/pull/7)、[渋滞とバス](https://github.com/Poteto-Groove/easy-cities/pull/8)を含む。「統合済み」はこのコードに入っている状態を示し、ゲームの一般公開とは別に扱う。現在は旅客鉄道を開発中。
+**2026-12-26 時点の基準は `dev/easy-cities-3d` の `74ad141`。** 都市成長（[旧 PR #1・36b2c83](https://github.com/Poteto-Groove/easy-cities/commit/36b2c83b82bc39bc704dc6741df5b5095d951d91)・[旧 PR #3・010e863](https://github.com/Poteto-Groove/easy-cities/commit/010e863b6161452a02ffff0d0a2c8e4f654952c8)）、細街路（[旧 PR #4・8e5e898](https://github.com/Poteto-Groove/easy-cities/commit/8e5e898f059fae3b90e07835f92f0777d8c2a53d)）、[通勤圏（旧 PR #7・65d12ab）](https://github.com/Poteto-Groove/easy-cities/commit/65d12ab2a36a0000797d01f1cd04481114a0d881)、[渋滞とバス（旧 PR #8・2dc9a41）](https://github.com/Poteto-Groove/easy-cities/commit/2dc9a41790c3d1626bc9b6074834e1b26a32007c)、[鉄道の建設・保存（旧 PR #9・74ad141）](https://github.com/Poteto-Groove/easy-cities/commit/74ad141020f75f2c0f17fbcd97a1c366342881c8)を含む。「統合済み」はこのコードに入っている状態を示し、ゲームの一般公開とは別に扱う。現在は旅客鉄道を開発中。
 
 ## 読みたい内容から探す
 
@@ -28,7 +28,7 @@
 | 先行制作 B | 計画・Codex | モデルをゲームの進行と切り離して確認できる | [02 ビューアー](tasks/02-model-viewer.md) で回転、縮尺、夜景を確認し、都市データが変化しない |
 | ② 道路 | 統合済み | 幹線道路を延ばすと必要な場所に細街路ができる | [03 道路](tasks/03-road-system.md) で接続、地形保護、撤去、費用、保存を検証 |
 | ③ 地域経済 | 通勤圏・[渋滞とバス](tasks/05-congestion.md) は統合済み | 同じ求人総数でも、住宅との距離で働き口へのアクセスが変わる | [04 通勤](tasks/04-commuting.md) で近接・遠隔の都市を比較。求人を二重計上しない |
-| [④ 鉄道](tasks/06-railway.md) | ④-1 建設・保存は実装・レビュー待ち | 離れた住宅地と都心を路線でつなぐ意味が生まれる | 接続前後と切断後の到達圏、乗換、混雑の変化を説明できる |
+| [④ 鉄道](tasks/06-railway.md) | ④-1 建設・保存は統合済み | 離れた住宅地と都心を路線でつなぐ意味が生まれる | 接続前後と切断後の到達圏、乗換、混雑の変化を説明できる |
 | ⑤ 広域化 | 構想 | 複数の市街地をまとめて眺め、必要な場所に寄れる | 同一都市で月次処理時間・描画・保存サイズを比較し、拡張可能な範囲を示す |
 | [⑥ 物流](LONG_TERM_ROADMAP.md) | 旅客鉄道の次に優先 | 工場から商店へ商品が届く。標準は自動で、路線・工場ごとに調整できる | 橋の切断と復旧で、欠品・配送・税収の変化を説明できる |
 
