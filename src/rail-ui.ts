@@ -37,7 +37,7 @@ type Host = {
 const el = (id: string) => document.getElementById(id) as HTMLElement;
 const fmt = (n: number) => n.toLocaleString("ja-JP");
 const signed = (n: number) => (n < 0 ? "−" : "+") + "¥" + fmt(Math.abs(n));
-const NOTE = "現在は線路の建設と保存まで。通勤には未反映";
+const NOTE = `住宅側と職場側の駅がどちらも道路${RAIL_MODEL.walkReach}マス以内なら、乗換なしで通えます`;
 const BAD = "#ff473e";
 const PICK = "#ffffff";
 const FREE = "#00ffa4";
@@ -196,7 +196,8 @@ export function createRailUi(host: Host) {
       button.className = "rail-line";
       button.style.setProperty("--line", line.color);
       const detail = document.createElement("small");
-      detail.textContent = `${line.stops.length}駅・${length}マス`;
+      const riders = world.commute?.lineRiders.get(line.id) ?? 0;
+      detail.textContent = `${line.stops.length}駅・${length}マス・通勤 ${fmt(riders)}人`;
       button.append(line.name, detail);
       button.onclick = () => start(line);
       el("rail-lines").append(button);

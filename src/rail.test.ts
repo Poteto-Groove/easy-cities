@@ -370,7 +370,7 @@ describe("建設と会計", () => {
     expect(railUpkeep(engine.rail)).toBe(22 * 15);
   });
 
-  test("維持費は予算補正の前に一度だけ加え、通勤とバスには影響しない", () => {
+  test("維持費は予算補正の前に一度だけ加える", () => {
     const run = (rail: Rail) => {
       vi.spyOn(Math, "random").mockImplementation(mulberry32(3));
       const city = new City(true, "medium");
@@ -386,8 +386,6 @@ describe("建設と会計", () => {
     expect(withLine.engine.state.lastReport.maintenance).toBe(
       without.engine.state.lastReport.maintenance + 120 * 1.2,
     );
-    expect(withLine.engine.state.map).toEqual(without.engine.state.map);
-    expect(withLine.commute()).toEqual(without.commute());
   });
 
   test("駅を焼失した月は、失った線路の維持費を払わない", () => {

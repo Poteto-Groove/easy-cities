@@ -359,7 +359,11 @@ export class World {
   rebuild(engine: GameEngine) {
     const s = engine.state,
       n = this.n;
-    const commute = planCommute({ map: s.map, allowed: engine.canDevelop });
+    const commute = planCommute({
+      map: s.map,
+      allowed: engine.canDevelop,
+      rail: engine.rail,
+    });
     this.commute = commute;
     this.traffic.rebuild(engine, commute.levels);
     clear(this.staticGroup);
