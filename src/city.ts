@@ -4,11 +4,24 @@ import {
   DEMAND_MODEL,
   GROWTH_BALANCE,
   MAP_SIZES,
+  RAIL_MODEL,
   TileType as T,
   type MapSize,
 } from "./constants";
 import { planCommute, type Commute } from "./commute";
 import { GameEngine, type GameState } from "./engine";
+import {
+  applyDraft,
+  draftFaults,
+  quoteDraft,
+  railSites,
+  railUpkeep,
+  readRail,
+  writeRail,
+  type RailDraft,
+  type RailFault,
+  type RailLoad,
+} from "./rail";
 import { mulberry32 } from "./rng";
 import { deserializeState, serializeState } from "./storage";
 import { planStreets } from "./streets";
@@ -16,6 +29,10 @@ import { planStreets } from "./streets";
 // v1 は求人を含む人口履歴を持つため、読み替えず別枠で保持する。
 const SAVE_KEY = "easy-cities-3d-v2";
 export const LEVELS = [0, 1200, 5000, 15000] as const;
+/** 路線を確定できない理由。cost は見積もりの変化、money は資金不足。 */
+export type RailRefusal =
+  | { reason: "incomplete" | "name" | "locked" | "gone" | "cost" | "money" }
+  | { reason: "fault"; index: number; fault: RailFault };
 type Sample = Pick<GameState, "population" | "money"> & { net: number };
 
 // 座標は街の中央を原点とする。施設の指定位置は敷地の左上。
@@ -95,6 +112,10 @@ export class City {
   level = 1;
   achievements: string[] = [];
   history: Sample[] = [];
+  /** 読み込んだ鉄道データのうち、直せなかった部分。 */
+  railIssues: RailLoad["dropped"] = { tracks: 0, lines: 0 };
+  /** この版では読めない鉄道データ。残したまま保存し、鉄道の編集を止める。 */
+  private foreignRail: unknown = undefined;
 
   constructor(starter = true, size: MapSize = "medium") {
     this.engine = new GameEngine({
@@ -179,12 +200,40 @@ export class City {
     report.revenue = Math.round(report.revenue * taxFactor);
     // 容量を超えた幹線は傷みが早く、維持費が余分にかかる。
     const wear = jams.trunk * COMMUTE_MODEL.jamUpkeep;
-    report.maintenance = Math.round((report.maintenance + wear) * budgetFactor);
+    // 今月焼失した駅の線路は、駅そのものと同じく含めない。
+    const rail = railUpkeep(this.engine.rail);
+    report.maintenance = Math.round((report.maintenance + wear + rail) * budgetFactor);
     report.net = report.revenue - report.maintenance - report.disaster;
     s.money = opening + report.net;
     s.gameOver = !s.settings.sandbox && s.money < 0;
     s.paused = s.gameOver;
     this.record();
+  }
+
+  get railLocked(): boolean {
+    return this.foreignRail !== undefined;
+  }
+
+  /** 下書きを今の都市で検証し、成り立つときだけ建設費を払って反映する。 */
+  buildRail(draft: RailDraft, quoted: number): RailRefusal | null {
+    const { engine } = this;
+    const { rail, state } = engine;
+    if (this.railLocked || state.gameOver) return { reason: "locked" };
+    const { stops, tracks } = draft;
+    const name = draft.name.trim();
+    if (stops.length < RAIL_MODEL.minStations || tracks.length !== stops.length - 1)
+      return { reason: "incomplete" };
+    if (draft.id !== null && !rail.lines.some((l) => l.id === draft.id)) return { reason: "gone" };
+    if (!name || rail.lines.some((l) => l.id !== draft.id && l.name === name))
+      return { reason: "name" };
+    const [broken] = draftFaults(rail, railSites(state.map), draft);
+    if (broken) return { reason: "fault", ...broken };
+    const { cost } = quoteDraft(rail, draft);
+    if (cost !== quoted) return { reason: "cost" };
+    if (!state.settings.sandbox && state.money < cost) return { reason: "money" };
+    engine.rail = applyDraft(rail, { ...draft, name });
+    state.money -= cost;
+    return null;
   }
 
   /** 現在の地図での通勤状況。都市の状態は変えない。 */
@@ -242,6 +291,7 @@ export class City {
           budget,
           autoStreets,
           streetBlocks: [...this.engine.streetBlocks],
+          rail: this.foreignRail ?? writeRail(this.engine.rail),
           level,
           achievements,
           history,
@@ -299,6 +349,10 @@ export class City {
         for (const id of data.streetBlocks)
           if (Number.isInteger(id) && id >= 0 && id < area) city.engine.streetBlocks.add(id);
       }
+      const { rail, foreign, dropped } = readRail(data.rail, state.map);
+      city.engine.rail = rail;
+      city.foreignRail = foreign;
+      city.railIssues = dropped;
       city.level = level;
       city.achievements = achievements;
       city.history = history.slice(-60);

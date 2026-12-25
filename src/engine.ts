@@ -24,6 +24,7 @@ import {
 } from "./constants";
 import type { RNG } from "./rng";
 import { defaultRng } from "./rng";
+import { cutStation, emptyRail, underRail, type Rail } from "./rail";
 
 // ゲーム設定インターフェース
 export interface GameSettings {
@@ -112,6 +113,9 @@ export class GameEngine {
   private static readonly PROFILE_SAMPLE_SIZE = 60;
   private growSamples: number[] = [];
   private monthlySamples: number[] = [];
+
+  /** 線路と路線。更新時は差し替え、直接書き換えない。保存は City が扱う。 */
+  rail: Rail = emptyRail();
 
   // state へのアクセスは getter/setter 経由（setter はキャッシュ無効化のフックを持つ）
   get state(): GameState {
@@ -225,7 +229,11 @@ export class GameEngine {
             else covered.add(j * gridSize + i);
           }
         }
-        if (hit) return;
+        if (hit) {
+          // 撤去と焼失の両方がここを通る。駅がなくなれば、つながる線路も失う。
+          if (type === TileType.STATION) this.rail = cutStation(this.rail, { x: col, z });
+          return;
+        }
       }
     }
   }
@@ -349,6 +357,8 @@ export class GameEngine {
           }
         }
       }
+
+      if (underRail(this.rail, tileType, x, y)) return false;
 
       // 建物を配置（上の確認ループで全マスの範囲内・空き地を保証済み）
       for (let dy = 0; dy < size.height; dy++) {

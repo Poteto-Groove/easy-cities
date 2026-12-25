@@ -454,6 +454,16 @@ export const COMFORT_MODEL = {
   slumPenaltyMax: 0.4, // 全スラムで最大 -40%
 };
 
+// 鉄道。長さは駅の中心どうしを結ぶ格子1マス単位。
+export const RAIL_MODEL = {
+  minStations: 2, // 路線を引くのに必要な駅の数
+  buildCost: 600, // 新設する1マスごとの建設費。撤去しても返金しない
+  upkeep: 15, // 1マスごとの月額維持費（公共予算の補正前）
+  deckHeight: 1.35, // 桁の下端。空港以外の建物は桁に届かない
+  deckWidth: 0.22, // これより広いと、線路脇の高層建物に当たる
+  colors: ["#e5533d", "#2f7fd1", "#1f9d6b", "#f0a51f", "#8a5cc7", "#e0679b", "#1aa5b8", "#8a6242"],
+};
+
 // パラメータの初期値
 export const INITIAL_PARAMETERS = {
   securityLevel: 50,

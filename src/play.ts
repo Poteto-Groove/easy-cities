@@ -2,10 +2,28 @@ import "./play.css";
 import { City, LEVELS } from "./city";
 import { commuteRate, CommuteState } from "./commute";
 import { World, river } from "./world";
-import { BUILDING_SIZES, BUILD_COSTS, COMMUTE_MODEL, isRoad, type MapSize } from "./constants";
+import {
+  BUILDING_SIZES,
+  BUILD_COSTS,
+  COMMUTE_MODEL,
+  isRoad,
+  RAIL_MODEL,
+  type MapSize,
+} from "./constants";
 import { icon, art } from "./icons";
 import { createBulletin } from "./updates";
 import { showCredits, showUpdates } from "./about";
+import {
+  cutStation,
+  draftOf,
+  railSites,
+  railUpkeep,
+  samePoint,
+  stationAt,
+  trackLength,
+  underRail,
+} from "./rail";
+import { createRailUi } from "./rail-ui";
 
 const el = (id: string) => document.getElementById(id) as HTMLElement;
 const canvas = el("gameCanvas") as HTMLCanvasElement;
@@ -60,6 +78,7 @@ ${icon("smile")}<span>快適度<strong id="comfort"></strong></span></button>
 <div id="demand" class="panel"><strong>都市の需要</strong><div>${["住宅", "商業", "業務", "工業"].map((a, i) => `<label>${a}<i><em id="bar${i}"></em></i></label>`).join("")}</div></div>
 </footer>
 <section id="palette" class="panel" hidden></section>
+<section id="rail" class="panel" aria-label="鉄道路線" hidden></section>
 <dialog id="modal" aria-labelledby="dialog-title"><div id="content"></div>${btn("close", "閉じる")}</dialog>`;
 const dialog = el("modal") as HTMLDialogElement;
 let speed = 1,
@@ -75,6 +94,28 @@ function toast(text: string) {
   clearTimeout(timer);
   timer = window.setTimeout(() => (el("notice").hidden = true), 2800);
 }
+/** 読み込んだ鉄道データを直した場合と、編集できない場合に知らせる。 */
+function railNotice() {
+  const { tracks, lines } = city.railIssues;
+  if (city.railLocked) toast("鉄道データは新しい版のため編集できません。元のデータは残しています");
+  else if (tracks || lines)
+    toast(`鉄道の保存データを直しました。切断した区間 ${tracks}、除外した路線 ${lines}`);
+}
+const railUi = createRailUi({
+  world,
+  city: () => city,
+  toast,
+  modal,
+  closeModal: () => dialog.close(),
+  buildStation: () => {
+    if (city.unlocked(-2)) select(4, -2);
+    else toast(`駅は人口${fmt(city.unlockAt(-2))}人で建てられます`);
+  },
+  changed: () => {
+    world.rebuild(city.engine);
+    hud();
+  },
+});
 function hud() {
   const s = state();
   el("level").textContent =
@@ -136,7 +177,7 @@ function stats() {
  <svg class="chart" viewBox="0 0 320 72"><polygon fill="#d3f5ed" points="0,72 ${pts} ${h.length > 1 ? 320 : 0},72"/><polyline fill="none" stroke="#009e87" stroke-width="2" points="${pts}"/></svg>
  <strong>働き手 ${fmt(workers)}人　求人 ${fmt(jobs)}人分</strong>
  <small>商業 ${fmt(commercial)}人分 ／ 業務 ${fmt(office)}人分 ／ 工業 ${fmt(industrial)}人分</small>
- <p>通勤圏内の働き手　${rate === null ? "—" : rate + "%"}<br>通勤のバス　${fmt(riders)} / 定員 ${fmt(seats)}人<br>混雑した道路　${fmt(jams.trunk + jams.local)} マス（維持費 +¥${fmt(wear)}／月）</p>
+ <p>通勤圏内の働き手　${rate === null ? "—" : rate + "%"}<br>通勤のバス　${fmt(riders)} / 定員 ${fmt(seats)}人<br>混雑した道路　${fmt(jams.trunk + jams.local)} マス（維持費 +¥${fmt(wear)}／月）<br>鉄道　${fmt(city.engine.rail.lines.length)} 路線（維持費 ¥${fmt((railUpkeep(city.engine.rail) * city.budget) / 100)}／月・通勤には未反映）</p>
  <p>税収 ¥${fmt(r.revenue)}　維持費 ¥${fmt(r.maintenance)}　被害 ¥${fmt(r.disaster)}<br>月間収支　${signed(r.net)} 円</p>
  <label>税率 <output id="taxVal">${city.tax}%</output><input type="range" id="tax" min="5" max="20" value="${city.tax}"></label>
  <label>公共予算 <output id="budgetVal">${city.budget}%</output><input type="range" id="budget" min="50" max="150" step="5" value="${city.budget}"></label>
@@ -181,7 +222,7 @@ el("help").onclick = () =>
     `
 <h3>1　道路を延ばす</h3>道路を選び、既存の道路からドラッグします。川を横切ると橋になります。住宅が増えると、幹線から細街路が自動で伸びます（建設無料、維持費は月3円／マス）。住宅需要が低い間と前月が赤字のときは止まります。撤去した場所には敷き直しません。道路を選ぶと自動生成を切り替えられます。
 <h3>2　街区をつくる</h3>道路や建物の周囲に住宅が自然に建ちます。求人が働き手の約8割を下回ると住宅の新築と高層化は止まり、働き口を増やすと再開します。住宅の手動指定もできます。商業・業務・工業はドラッグで区域を指定すると自動で成長します。働き手が余ったら、求人の多い業務区を試しましょう。職場が遠い場所や、通える職場が満員の場所では住宅が育ちにくくなります。右上のマップ表示から「通勤」を選んで確かめ、近くに職場を作るか、幹線でつなぎましょう。通勤者が集まる道路は混み、通うのに時間がかかります。混んだ幹線は維持費も増えます。「交通」で混雑を確かめ、途中でもつながる平行な幹線を足しましょう。
-<h3>3　暮らしを支える</h3>公共施設から発電所と浄水場を設置。道路沿いの駅を道路でつなぐとバスが走ります。住宅の近くと職場の近くに駅があると、駅ごとに200人までバスで通い、道路の混雑が減ります。あふれた人は車で通います。火災には消防署、病気には病院が役立ちます。
+<h3>3　暮らしを支える</h3>公共施設から発電所と浄水場を設置。道路沿いの駅を道路でつなぐとバスが走ります。住宅の近くと職場の近くに駅があると、駅ごとに200人までバスで通い、道路の混雑が減ります。あふれた人は車で通います。火災には消防署、病気には病院が役立ちます。駅が2つあれば、道路か公共施設の「鉄道路線」で駅を順に選び、高架の線路を引けます。今は建設と保存までで、通勤には影響しません。
 <h3>4　黒字を維持する</h3>上の資金欄から税率と予算を調整します。資金がマイナスになると破産です。人口15,000人で空港が解放されます。
 <hr>左ドラッグで移動・建設、右ドラッグで回転、ホイールでズーム。建設中は中ドラッグで移動。Esc で解除、Space で一時停止。1〜8 で従来のツール、9 で業務区を選択。`,
   );
@@ -229,7 +270,10 @@ function menu() {
   el("save").onclick = save;
   el("load").onclick = () => {
     const next = City.load();
-    if (next) replace(next);
+    if (next) {
+      replace(next);
+      railNotice();
+    }
     else toast("読み込めるデータがありません");
   };
   for (const key of ["starter", "empty"])
@@ -299,6 +343,7 @@ el("rotate").onclick = () => {
 
 const palette = el("palette");
 function select(index: number, chosen?: number) {
+  railUi.close();
   clearPreview();
   active = index;
   type = chosen ?? types[index] ?? null;
@@ -322,7 +367,15 @@ function select(index: number, chosen?: number) {
     (type === -1
       ? `<button id="streets" aria-pressed="${city.autoStreets}" class="${city.autoStreets ? "on" : ""}" title="住宅の成長に合わせて細街路を自動で敷く">細街路の自動生成<small>${city.autoStreets ? "ON" : "OFF"}</small></button>`
       : "") +
+    (index === 0 || index === 4
+      ? `<button id="rail-open">鉄道路線<small>¥${fmt(RAIL_MODEL.buildCost)}／マス</small></button>`
+      : "") +
     btn("cancel", "解除");
+  if (index === 0 || index === 4)
+    el("rail-open").onclick = () => {
+      select(-1);
+      railUi.show();
+    };
   if (type === -1)
     el("streets").onclick = () => {
       city.autoStreets = !city.autoStreets;
@@ -362,13 +415,46 @@ function valid({ x, z }: Cell, t: number) {
   const s = state();
   if (!city.unlocked(t) || s.money < cost(t)) return false;
   if (t === 0) return !!s.map[z]?.[x];
+  if (underRail(city.engine.rail, t, x, z)) return false;
   const size = BUILDING_SIZES[t] ?? { width: 1, height: 1 };
   for (let j = z; j < z + size.height; j++)
     for (let i = x; i < x + size.width; i++)
       if (s.map[j]?.[i] !== 0 || (t !== -1 && river(i, j, s.gridSize))) return false;
   return true;
 }
-function build(a: Cell, b: Cell, t: number) {
+/** 路線の駅を撤去する前に、一緒に失う区間を示す。 */
+function confirmStation(b: Cell, proceed: () => void): boolean {
+  const { rail } = city.engine;
+  const station = stationAt(railSites(state().map), b.x, b.z);
+  if (!station) return false;
+  const lines = rail.lines.filter((l) => l.stops.some((p) => samePoint(p, station)));
+  if (!lines.length) return false;
+  const after = cutStation(rail, station);
+  const left = after.lines.filter((l) => !rail.lines.includes(l));
+  modal(
+    "駅を撤去しますか？",
+    "<p>この駅につながる線路も撤去します。建設費は戻りません。</p><div id='rail-effect'></div><button id='ok'>撤去する</button> <button id='back'>戻る</button>",
+  );
+  for (const line of lines) {
+    const cut = draftOf(rail, line).tracks.filter((t) => !after.tracks.some((u) => u.id === t.id));
+    const row = document.createElement("p");
+    row.textContent = `${line.name}　${cut.length}区間・${cut.reduce((sum, t) => sum + trackLength(t), 0)}マスを撤去`;
+    el("rail-effect").append(row);
+  }
+  const rest = document.createElement("p");
+  rest.textContent = left.length
+    ? `残る路線：${left.map((l) => `${l.name}（${l.stops.length}駅）`).join("、")}`
+    : "残る区間がないため、路線もなくなります。";
+  el("rail-effect").append(rest);
+  el("back").onclick = () => dialog.close();
+  el("ok").onclick = () => {
+    dialog.close();
+    proceed();
+  };
+  return true;
+}
+function build(a: Cell, b: Cell, t: number, confirmed = false) {
+  if (t === 0 && !confirmed && confirmStation(b, () => build(a, b, t, true))) return;
   const s = state(),
     key = facilities[t][1];
   s.buildMode =
@@ -402,10 +488,12 @@ function build(a: Cell, b: Cell, t: number) {
         ? "資金が不足しています"
         : t === 0
           ? "撤去する建物を選んでください"
+          : underRail(city.engine.rail, t, b.x, b.z)
+            ? "高架の下に駅と空港は建てられません"
           : "空いている土地を選んでください",
     );
 }
-let drag: { x: number; y: number; a: Cell; mode: string } | undefined;
+let drag: { x: number; y: number; a: Cell; mode: string; still: boolean } | undefined;
 function clearPreview() {
   world.preview.visible = false;
   world.route.count = 0;
@@ -426,11 +514,15 @@ canvas.onpointerdown = (e) => {
     y: e.clientY,
     a: cell(e),
     mode: e.button === 2 ? "rotate" : e.button === 0 && type !== null ? "build" : "pan",
+    still: true,
   };
 };
 canvas.onpointermove = (e) => {
   const b = cell(e);
   if (drag && drag.mode !== "build") {
+    // 駅を押すときの小さな手ぶれでは、地図を動かさない。
+    if (railUi.open && drag.still && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;
+    drag.still = false;
     if (drag.mode === "rotate") {
       world.angle -= (e.clientX - drag.x) * 0.007;
       world.tilt = Math.max(0.28, Math.min(1.53, world.tilt + (e.clientY - drag.y) * 0.006));
@@ -441,6 +533,7 @@ canvas.onpointermove = (e) => {
     world.preview.visible = false;
     return;
   }
+  if (railUi.open) railUi.hover(e.clientX, e.clientY);
   if (type === null) return;
   if (type === -1 && drag) {
     let total = 0;
@@ -467,20 +560,27 @@ canvas.onpointermove = (e) => {
 };
 canvas.onpointerup = (e) => {
   if (drag?.mode === "build" && type !== null && !state().gameOver) build(drag.a, cell(e), type);
+  if (drag?.mode === "pan" && drag.still && e.button === 0 && !state().gameOver)
+    railUi.click(e.clientX, e.clientY);
   drag = undefined;
   clearPreview();
 };
 canvas.onpointercancel = () => {
   drag = undefined;
-  clearPreview();
+  if (!railUi.open) clearPreview();
 };
-canvas.onpointerleave = clearPreview;
+canvas.onpointerleave = () => {
+  if (railUi.open) railUi.leave();
+  else clearPreview();
+};
 window.onkeydown = (e) => {
-  if (dialog.open || e.repeat) return;
+  if (dialog.open || e.repeat || e.isComposing) return;
   if (e.key === "Escape") {
     drag = undefined;
     select(-1);
   }
+  // 路線名の入力中は、数字と空白をショートカットにしない。
+  if (e.target instanceof HTMLInputElement) return;
   if (e.code === "Space") {
     e.preventDefault();
     setSpeed(state().paused ? speed : 0);
@@ -500,14 +600,18 @@ function frame(now: number) {
     elapsed -= 8;
     const level = city.level;
     const previous = city.achievements.length;
+    const { rail } = city.engine;
     city.tick();
     const earned = city.achievements.slice(previous);
-    if (level !== city.level) {
+    // 路線の下書きは残す。解放条件は、次に選択欄を開いたときに反映される。
+    if (level !== city.level && !railUi.open) {
       select(active);
     }
     if (earned.length) toast("実績達成　" + earned.join(" ／ "));
+    if (rail !== city.engine.rail) toast("駅の焼失で、つながる線路がなくなりました");
     world.rebuild(city.engine);
     hud();
+    railUi.refresh();
     if (state().month % 3 === 0 && !city.save()) toast("自動保存に失敗しました");
     if (state().gameOver) menu();
   }
@@ -520,5 +624,6 @@ if (bulletin.unread) {
   el("menu").setAttribute("aria-label", "都市メニュー・未読のアップデートあり");
   if (!state().gameOver && bulletin.announce()) toast("都市メニューに新しいお知らせがあります");
 }
+railNotice();
 if (state().gameOver) menu();
 requestAnimationFrame(frame);
