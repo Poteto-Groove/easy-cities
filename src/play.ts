@@ -10,7 +10,7 @@ import {
   RAIL_MODEL,
   type MapSize,
 } from "./constants";
-import { icon, art } from "./icons";
+import { icon, art, type IconName } from "./icons";
 import { createBulletin } from "./updates";
 import { showCredits, showUpdates } from "./about";
 import {
@@ -57,7 +57,7 @@ const facilities: Record<number, [string, string]> = {
   [-51]: ["空港", "landmark_airport"],
 };
 const cost = (t: number) => BUILD_COSTS[facilities[t][1]] ?? 0;
-const btn = (id: string, label: string, glyph = id) =>
+const btn = (glyph: IconName, label: string, id: string = glyph) =>
   `<button id="${id}" title="${label}" aria-label="${label}">${icon(glyph)}</button>`;
 el("ui-container").innerHTML = `
 <header>
@@ -376,7 +376,7 @@ function select(index: number, chosen?: number) {
     (index === 0 || index === 4
       ? `<button id="rail-open">鉄道路線<small>¥${fmt(RAIL_MODEL.buildCost)}／マス</small></button>`
       : "") +
-    btn("cancel", "解除");
+    btn("close", "解除", "cancel");
   if (index === 0 || index === 4)
     el("rail-open").onclick = () => {
       select(-1);

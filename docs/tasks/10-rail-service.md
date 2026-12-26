@@ -2,7 +2,7 @@
 
 [④-1 建設・保存](06-railway.md) ｜ [④-2 直通通勤](08-rail-commuting.md) ｜ [④-3 定員・乗換](09-rail-capacity.md) ｜ [長期計画](../LONG_TERM_ROADMAP.md)
 
-**実装済み・レビュー待ち（2026-12-26、`feat/rail-service`）。** ④-3 の[統合版](https://github.com/Poteto-Groove/easy-cities/commit/a4e47a6)をもとに Claude が実装し、Codex がレビューする。着手前に決めた点は[末尾](#着手前に決めたこと)にまとめる。
+**[統合済み](https://github.com/Poteto-Groove/easy-cities/commit/7db5b35)（2026-12-26、PR #13）。** ④-3 の[統合版](https://github.com/Poteto-Groove/easy-cities/commit/a4e47a6)をもとに Claude が実装し、Codex がレビューする。着手前に決めた点は[末尾](#着手前に決めたこと)にまとめる。
 
 ## 目的と確定事項
 

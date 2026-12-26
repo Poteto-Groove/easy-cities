@@ -1,4 +1,4 @@
-const paths: Record<string, string> = {
+const paths = {
   menu: "M4 6h16M4 12h16M4 18h16",
   plus: "M5 12h14M12 5v14",
   minus: "M5 12h14",
@@ -14,7 +14,8 @@ const paths: Record<string, string> = {
   help: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 4 3l-1 2M12 17v.1",
   rotate: "M4 4v6h6M4 10a8.5 8.5 0 1 1 1 7",
 };
-export const icon = (name: string) =>
+export type IconName = keyof typeof paths;
+export const icon = (name: IconName) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
 
 // 小さな等角投影の建設アイコン
