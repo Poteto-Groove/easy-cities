@@ -1,18 +1,21 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { TileType as T } from "../../src/constants";
+import { mulberry32 } from "../../src/rng";
 import {
   createFixture,
   crowdedLine,
   FIXTURES,
+  MONTH_SEED,
   openCity,
   outcome,
   roadStrip,
   saveCity,
+  settle,
   violations,
   withRandom,
   withStorage,
 } from "./cities";
-import { play, summarize } from "./measure";
+import { play, saveMonthEve, saveMonthMatches, summarize } from "./measure";
 
 beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -22,7 +25,8 @@ afterEach(() => {
 });
 
 describe("比較用の都市", () => {
-  test.each(FIXTURES)("$id は建設規則に合い、保存しても変わらない", (spec) => {
+  // 256マスは重く、ほかの負荷があると標準の5秒を超える。
+  test.each(FIXTURES)("$id は建設規則に合い、保存しても変わらない", { timeout: 30_000 }, (spec) => {
     const { saved } = createFixture(spec);
     expect(createFixture(spec).saved).toBe(saved);
     const city = openCity(saved);
@@ -47,12 +51,33 @@ describe("比較用の都市", () => {
     expect(found).toContain("線形の不備");
   });
 
+  test("復元時に鉄道が修復される都市は、使わずに失敗させる", () => {
+    const { saved } = createFixture(FIXTURES[3]);
+    expect(settle(saved)).toBe(saved);
+    const data = JSON.parse(saved);
+    data.rail.lines[0].service = 9;
+    expect(() => settle(JSON.stringify(data))).toThrow("復元時に鉄道が修復された");
+  });
+
+  // 256マスは時間が掛かるため、計測の中で確かめる。
+  test.each(FIXTURES.filter(({ size }) => size !== "large"))(
+    "$id の保存月は、開き直しても連続実行と同じ都市になる",
+    (spec) => {
+      const { saved } = createFixture(spec);
+      expect(saveMonthMatches(saved)).toBe(true);
+      // 乱数列を先頭から使い直すと、別の都市になる。
+      const eve = saveMonthEve(saved);
+      const restart = { ...eve, resume: () => mulberry32(MONTH_SEED) };
+      expect(saveMonthMatches(saved, restart)).toBe(false);
+    },
+  );
+
   test("同じ乱数列なら12か月後も同じになり、乱数列が違えば変わる", () => {
     const { saved } = createFixture(FIXTURES[0]);
     const end = outcome(play(saved, (city) => city.tick()));
     expect(outcome(play(saved, (city) => city.tick()))).toBe(end);
     const other = openCity(saved);
-    withRandom(12, () => {
+    withRandom(mulberry32(12), () => {
       for (let i = 0; i < 12; i++) other.tick();
     });
     expect(outcome(other)).not.toBe(end);
@@ -65,7 +90,7 @@ test("失敗しても、乱数と保存先を元に戻す", () => {
   const fail = () => {
     throw new Error("失敗");
   };
-  expect(() => withRandom(1, fail)).toThrow("失敗");
+  expect(() => withRandom(mulberry32(1), fail)).toThrow("失敗");
   expect(() => withStorage(null, fail)).toThrow("失敗");
   expect(Math.random).toBe(random);
   expect(Object.getOwnPropertyDescriptor(globalThis, "localStorage")).toEqual(storage);

@@ -21,7 +21,7 @@ import {
   type RailPoint,
 } from "../../src/rail";
 import { sectionUsage } from "../../src/rail-usage";
-import { mulberry32 } from "../../src/rng";
+import { mulberry32, type RNG } from "../../src/rng";
 import { river } from "../../src/world";
 
 /** 都市の生成と月次処理では、別の乱数列を使う。 */
@@ -42,9 +42,9 @@ export const FIXTURES = (["initial", "dense"] as const).flatMap((kind) =>
 );
 
 /** 計測用のプロセスだけで使う。並列に呼ぶと乱数列が混ざるため、同期の処理だけを渡す。 */
-export function withRandom<R>(seed: number, run: () => R): R {
+export function withRandom<R>(random: RNG, run: () => R): R {
   const original = Math.random;
-  Math.random = mulberry32(seed);
+  Math.random = random;
   try {
     return run();
   } finally {
@@ -86,13 +86,23 @@ export function openCity(saved: string): City {
 }
 
 export function createFixture({ id, kind, size }: Omit<Fixture, "saved">): Fixture {
-  const city = withRandom(CITY_SEED, () =>
+  const city = withRandom(mulberry32(CITY_SEED), () =>
     kind === "initial" ? new City(true, size) : dense(size),
   );
   // 火災と病気で街が変わらないようにし、比較の条件をそろえる。
   city.engine.state.settings.disastersEnabled = false;
-  // 復元すると項目の並び順が変わるため、一度開き直した形にそろえる。
-  return { id, kind, size, saved: saveCity(openCity(saveCity(city))) };
+  return { id, kind, size, saved: settle(saveCity(city)) };
+}
+
+/**
+ * 復元すると項目の並び順が変わるため、一度開き直した形にそろえる。
+ * 再保存すると鉄道を修復した記録が消えるので、その前に検査する。
+ */
+export function settle(saved: string): string {
+  const city = openCity(saved);
+  const broken = violations(city);
+  if (broken.length) throw new Error(broken.join("、"));
+  return saveCity(city);
 }
 
 /** 道路建設の計測に使う空き地。⑤-1B で始点から終点まで道路を引く。 */

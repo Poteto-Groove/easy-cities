@@ -2,6 +2,7 @@
 import { City } from "../../src/city";
 import { MAP_SIZES } from "../../src/constants";
 import { readRail, writeRail } from "../../src/rail";
+import { mulberry32, type RNG } from "../../src/rng";
 import { deserializeState, serializeState } from "../../src/storage";
 import {
   createFixture,
@@ -96,11 +97,49 @@ function timedTick(city: City): { total: number; commute: number } {
   }
 }
 
+/**
+ * 保存月の1か月前まで進めた都市。resume は、そこまでに使った乱数の続きを毎回返す。
+ * 先頭から使い直すと、連続して遊んだ場合と違う街になる。
+ */
+export function saveMonthEve(saved: string): { saved: string; resume: () => RNG } {
+  const city = openCity(saved);
+  const source = mulberry32(MONTH_SEED);
+  let used = 0;
+  withRandom(
+    () => {
+      used++;
+      return source();
+    },
+    () => {
+      while ((city.engine.state.month + 1) % 3 !== 0) city.tick();
+    },
+  );
+  return {
+    saved: saveCity(city),
+    resume: () => {
+      const random = mulberry32(MONTH_SEED);
+      for (let i = 0; i < used; i++) random();
+      return random;
+    },
+  };
+}
+
+/** 途中で開き直した保存月の都市が、開き直さずに進めた都市と同じか。 */
+export function saveMonthMatches(saved: string, eve = saveMonthEve(saved)): boolean {
+  const reopened = openCity(eve.saved);
+  withRandom(eve.resume(), () => reopened.tick());
+  const straight = openCity(saved);
+  withRandom(mulberry32(MONTH_SEED), () => {
+    while (straight.engine.state.month < reopened.engine.state.month) straight.tick();
+  });
+  return outcome(straight) === outcome(reopened);
+}
+
 /** 12か月進める。計測の有無で結果が変わらないことを確かめるため、両方で使う。 */
 export function play(saved: string, step: (city: City) => void): City {
   const city = openCity(saved);
   const { month } = city.engine.state;
-  withRandom(MONTH_SEED, () => {
+  withRandom(mulberry32(MONTH_SEED), () => {
     for (let i = 0; i < MONTHS; i++) step(city);
   });
   const { state } = city.engine;
@@ -121,7 +160,6 @@ export async function measure(id: string) {
   const broken = violations(start);
   if (broken.length) throw new Error(broken.join("、"));
 
-  const random = <R>(run: () => R) => withRandom(MONTH_SEED, run);
   const table: Row[] = [];
 
   // 月次処理。通常月は City.tick() だけを測る。
@@ -130,18 +168,15 @@ export async function measure(id: string) {
       [["月次処理（通常月）"], ["　うち通勤計算"], ["　うち通勤計算以外", "同じ回の差"]],
       () => openCity(saved),
       (city) => {
-        const { total, commute } = random(() => timedTick(city));
+        const { total, commute } = withRandom(mulberry32(MONTH_SEED), () => timedTick(city));
         return [total, commute, total - commute];
       },
     ),
   );
 
   // 自動保存は tick の外にあり、月が3の倍数になったときに続けて走る。
-  const eve = openCity(saved);
-  random(() => {
-    while ((eve.engine.state.month + 1) % 3 !== 0) eve.tick();
-  });
-  const eveSaved = saveCity(eve);
+  const eve = saveMonthEve(saved);
+  if (!saveMonthMatches(saved, eve)) throw new Error("保存月の都市が連続実行と違います");
   table.push(
     ...rows(
       [
@@ -149,10 +184,10 @@ export async function measure(id: string) {
         ["　続く自動保存", "メモリへの保存"],
         ["　保存込みの合計", "直接計測"],
       ],
-      () => openCity(eveSaved),
-      (city) =>
+      () => ({ city: openCity(eve.saved), random: eve.resume() }),
+      ({ city, random }) =>
         withStorage(null, () =>
-          random(() => {
+          withRandom(random, () => {
             const from = performance.now();
             city.tick();
             const ticked = performance.now();
