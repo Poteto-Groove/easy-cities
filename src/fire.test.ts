@@ -239,3 +239,28 @@ test("以前のセーブの空き地と道路に残る火は、読み込んだ�
   const city = City.load();
   expect(city?.engine.state.fireMap[5].slice(5, 8)).toEqual([8, 0, 0]);
 });
+
+test.each([5, 9, 10])("病気（強さ%i）の住宅が焼けても、被害費は1棟分で病気も消える", (level) => {
+  const engine = field(NOTHING);
+  const { state } = engine;
+  state.map[5][5] = T.RESIDENTIAL_L1;
+  state.fireMap[5][5] = 8;
+  state.diseaseMap[5][5] = level;
+  const damages = [1, 2, 3].map(() => {
+    engine.monthlyUpdate();
+    return state.lastReport.disaster;
+  });
+  expect(state.map[5][5]).toBe(T.EMPTY);
+  expect(damages).toEqual([disasterDamageCost, 0, 0]);
+  expect(state.diseaseMap[5][5]).toBe(0);
+});
+
+test("病気の建物を撤去すると、建て直した建物に病気を持ち越さない", () => {
+  const engine = field(NOTHING);
+  const { state } = engine;
+  state.map[5][5] = T.RESIDENTIAL_L1;
+  state.diseaseMap[5][5] = 9;
+  state.buildMode = "demolish";
+  engine.build(5, 5);
+  expect([state.map[5][5], state.diseaseMap[5][5]]).toEqual([T.EMPTY, 0]);
+});

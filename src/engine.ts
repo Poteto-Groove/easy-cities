@@ -216,14 +216,14 @@ export class GameEngine {
 
   // 建設処理
   // 描画と同じ行優先順で敷地を復元し、隣接する同種施設を区別する。
-  // 跡地に火を残すと、次に建てた物が燃えるため一緒に消す。
+  // 跡地に火や病気を残すと、更地に被害費がかかり、次に建てた物にも及ぶため一緒に消す。
   private clearLot(x: number, y: number): void {
-    const { map, fireMap, gridSize } = this.state;
+    const { map, fireMap, diseaseMap, gridSize } = this.state;
     const type = map[y][x];
     const size = BUILDING_SIZES[type];
     if (!size || (size.width === 1 && size.height === 1)) {
       map[y][x] = TileType.EMPTY;
-      fireMap[y][x] = 0;
+      fireMap[y][x] = diseaseMap[y][x] = 0;
       if (this.inventory) closeBusiness(this.inventory, x, y);
       return;
     }
@@ -237,7 +237,7 @@ export class GameEngine {
             if (map[j]?.[i] !== type) continue;
             if (hit) {
               map[j][i] = TileType.EMPTY;
-              fireMap[j][i] = 0;
+              fireMap[j][i] = diseaseMap[j][i] = 0;
             } else covered.add(j * gridSize + i);
           }
         }
