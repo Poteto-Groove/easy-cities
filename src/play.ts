@@ -232,10 +232,45 @@ el("help").onclick = () =>
 <h3>4　黒字を維持する</h3>上の資金欄から税率と予算を調整します。資金がマイナスになると破産です。人口15,000人で空港が解放されます。
 <hr>左ドラッグで移動・建設、右ドラッグで回転、ホイールでズーム。建設中は中ドラッグで移動。Esc で解除、Space で一時停止。1〜8 で従来のツール、9 で業務区を選択。`,
   );
-const save = () =>
-  toast(
-    city.save() ? "都市を保存しました" : "保存できません。ブラウザの空き容量を確認してください",
+const save = () => {
+  if (City.unreadable !== null) rescue();
+  else
+    toast(
+      city.save() ? "都市を保存しました" : "保存できません。ブラウザの空き容量を確認してください",
+    );
+};
+/** 読めないセーブを上書きする前に、元のデータの扱いを選んでもらう。閉じても保護は続く。 */
+function rescue() {
+  modal(
+    "前の街を読み込めませんでした",
+    `<strong>元のデータを守るため、自動保存を止めています。</strong>
+ <p>保存データが壊れているか、新しい版で作られています。</p>
+ <p><button id="rescue-file">元のデータをファイルに保存</button></p>
+ <p>いま表示している街で遊ぶ場合は、元のデータをこのブラウザの別の場所に1つ残してから、保存を再開します。${City.hasBackup ? "以前に残したデータは、今回のものに置き換わります。" : ""}</p>
+ <p><button id="rescue-start">この街で始める</button></p>
+ <p id="rescue-error" role="alert"></p>
+ <small>この画面を閉じても、元のデータは消えません。都市メニューの「今すぐ保存」で、もう一度開けます。</small>`,
   );
+  el("rescue-file").onclick = () => {
+    const raw = City.unreadable;
+    if (raw === null) return;
+    const url = URL.createObjectURL(new Blob([raw], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "easy-cities-3d-unreadable.json";
+    link.click();
+    // 保存が始まる前に消すと、空のファイルになるブラウザがある。
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  };
+  el("rescue-start").onclick = () => {
+    if (City.setAside()) {
+      dialog.close();
+      save();
+    } else
+      el("rescue-error").textContent =
+        "空き容量が足りず、元のデータを残せませんでした。保存は止めたままです。";
+  };
+}
 function replace(next: City) {
   city = next;
   elapsed = 0;
@@ -280,6 +315,7 @@ function menu() {
       replace(next);
       railNotice();
     }
+    else if (City.unreadable !== null) rescue();
     else toast("読み込めるデータがありません");
   };
   for (const key of ["starter", "empty"])
@@ -618,7 +654,12 @@ function frame(now: number) {
     world.rebuild(city.engine);
     hud();
     railUi.refresh();
-    if (state().month % 3 === 0 && !city.save()) toast("自動保存に失敗しました");
+    if (state().month % 3 === 0 && !city.save())
+      toast(
+        City.unreadable === null
+          ? "自動保存に失敗しました"
+          : "前の街のデータを守るため、自動保存を止めています",
+      );
     if (state().gameOver) menu();
   }
   world.draw(delta, day);
@@ -631,5 +672,6 @@ if (bulletin.unread) {
   if (!state().gameOver && bulletin.announce()) toast("都市メニューに新しいお知らせがあります");
 }
 railNotice();
+if (City.unreadable !== null) rescue();
 if (state().gameOver) menu();
 requestAnimationFrame(frame);
