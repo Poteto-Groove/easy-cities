@@ -634,8 +634,7 @@ describe("駅ブースト lookup table（boostMap）のキャッシュ整合性"
     const boostBefore = (engine as unknown as { boostMap: Float32Array | null }).boostMap;
     expect(boostBefore?.[idx]).toBe(growthMultiplier);
 
-    // 火災で駅を焼失させる。fireMap は通常 0-10 にクランプされるが、破壊は減衰後 >=10 で
-    // 判定されるため、破壊経路を決定論的に踏ませる目的で減衰しても閾値に届く値を直接注入する。
+    // 火災で駅を焼失させる。消防署がなければ今月中に閾値へ届く値を直接注入する。
     engine.state.fireMap[sy][sx] = 11;
     engine.monthlyUpdate();
     expect(engine.state.map[sy][sx]).toBe(TileType.EMPTY);

@@ -273,19 +273,18 @@ export const INFRASTRUCTURE_EFFECTS = {
 
 // ==================== 災害バランス定数 ====================
 // Step2リバランス: engine.ts の updateFires()/updateDiseases() に散在していた魔法数を
-// 現行の実装値のまま定数化したもの（挙動は不変）。searchRadius/spreadRadius は
-// チェビシェフ距離（正方形の判定範囲、±N のネスト for ループ）で計測している。
+// 定数化したもの。searchRadius/spreadRadius はチェビシェフ距離（±N の正方形）で計測している。
 export const DISASTER_BALANCE = {
   fire: {
     baseChance: 0.0002, // updateFires の発生率係数（現行値）
     spreadChance: 0.01, // 隣接波及確率（現行値）
     searchRadius: 15, // 消防署探索範囲（チェビシェフ、現行 ±15）
-    extinguishSuccessRate: 0.9, // 消火成功率（現行 rng()<0.9 を採用）
-    extinguishAmount: 5, // 消火時の減少量（現行 -5）
-    decayAmount: 1, // 自然減衰（現行 -1）
-    igniteAmount: 2, // 発生時の加算（現行 +2）
-    spreadAmount: 1, // 波及時の加算（現行 +1）
+    extinguishSuccessRate: 0.9, // 毎月の消火成功率。成功すると火は消える
+    growAmount: 2, // 消火できない火が毎月強まる量。着火から約3〜4か月で破壊に届く
+    igniteAmount: 2, // 発生時の強さ
+    spreadAmount: 1, // 燃え移ったときの強さ
     destroyThreshold: 10, // 建物破壊閾値（現行 >=10）
+    maxBurning: 3, // 街全体で同時に燃えるマスの上限。着火と延焼の両方に掛ける
   },
   disease: {
     baseChance: 0.002, // Step6再調整: 蔓延がタイル降格で永続化するため発生率を抑制（旧0.01）

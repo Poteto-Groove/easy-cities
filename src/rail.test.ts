@@ -293,7 +293,7 @@ describe("撤去と分割", () => {
     } else {
       engine.state.settings.disastersEnabled = true;
       vi.spyOn(Math, "random").mockReturnValue(0.99);
-      // 減衰後に破壊の閾値へ届く値。
+      // 今月中に破壊の閾値へ届く値。
       engine.state.fireMap[five[2].z + 1][five[2].x + 1] = 11;
       city.tick();
     }
