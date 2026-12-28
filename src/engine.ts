@@ -1485,6 +1485,29 @@ export class GameEngine {
     // は廃止した。
   }
 
+  private burnable(x: number, y: number): boolean {
+    const tile = this.state.map[y]?.[x] ?? TileType.EMPTY;
+    return tile !== TileType.EMPTY && !isRoad(tile);
+  }
+
+  /**
+   * 燃えているマスを上限まで集め、道路や空き地の火と、上限を超える火を消す。
+   * 以前の版では対象と上限がなかったため、セーブを読み込んだときにも呼ぶ。
+   */
+  trimFires(): { x: number; y: number }[] {
+    const { fireMap } = this.state;
+    const burning: { x: number; y: number }[] = [];
+    for (let y = 0; y < this.gridSize; y++) {
+      for (let x = 0; x < this.gridSize; x++) {
+        if (fireMap[y][x] <= 0) continue;
+        if (this.burnable(x, y) && burning.length < DISASTER_BALANCE.fire.maxBurning)
+          burning.push({ x, y });
+        else fireMap[y][x] = 0;
+      }
+    }
+    return burning;
+  }
+
   private updateFires(): void {
     const fb = DISASTER_BALANCE.fire;
     // 難易度に応じた火災発生率を調整
@@ -1494,21 +1517,8 @@ export class GameEngine {
     const fireChance = fb.baseChance * this.disasterRateMultiplier;
     const sampleRate = Math.max(1, Math.floor(this.gridSize / 64));
     const { map, fireMap } = this.state;
-    const burnable = (x: number, y: number) => {
-      const tile = map[y]?.[x] ?? TileType.EMPTY;
-      return tile !== TileType.EMPTY && !isRoad(tile);
-    };
-
     // 同時に燃える数を街全体で抑え、続けて燃え移っても大きな被害にしない。
-    // 以前の版では道路にも火がつき、上限もなかったため、対象外の火はここで消す。
-    const burning: { x: number; y: number }[] = [];
-    for (let y = 0; y < this.gridSize; y++) {
-      for (let x = 0; x < this.gridSize; x++) {
-        if (fireMap[y][x] <= 0) continue;
-        if (burnable(x, y) && burning.length < fb.maxBurning) burning.push({ x, y });
-        else fireMap[y][x] = 0;
-      }
-    }
+    const burning = this.trimFires();
     const ignite = (x: number, y: number, level: number) => {
       if (burning.length >= fb.maxBurning || fireMap[y][x] > 0) return;
       fireMap[y][x] = level;
@@ -1517,7 +1527,7 @@ export class GameEngine {
 
     for (let y = 0; y < this.gridSize; y += sampleRate) {
       for (let x = 0; x < this.gridSize; x += sampleRate) {
-        if (burnable(x, y) && this.rng() < fireChance) ignite(x, y, fb.igniteAmount);
+        if (this.burnable(x, y) && this.rng() < fireChance) ignite(x, y, fb.igniteAmount);
       }
     }
 
@@ -1532,7 +1542,7 @@ export class GameEngine {
         [x, y + 1],
         [x, y - 1],
       ]) {
-        if (burnable(nx, ny) && this.rng() < fb.spreadChance) ignite(nx, ny, fb.spreadAmount);
+        if (this.burnable(nx, ny) && this.rng() < fb.spreadChance) ignite(nx, ny, fb.spreadAmount);
       }
 
       if (this.nearFireStation(x, y) && this.rng() < fb.extinguishSuccessRate) {
@@ -1579,8 +1589,7 @@ export class GameEngine {
       tile === TileType.INDUSTRIAL_L1 ||
       tile === TileType.OFFICE_L1
     ) {
-      this.state.map[y][x] = TileType.EMPTY;
-      if (this.inventory) closeBusiness(this.inventory, x, y);
+      this.clearLot(x, y);
     } else if (isZone(tile)) {
       this.state.map[y][x] = tile - 1;
     }

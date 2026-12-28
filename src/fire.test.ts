@@ -1,8 +1,13 @@
 // 火災の回帰テスト。病気が起きない発電所と公園を、燃える建物として使う。
-import { expect, test } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
+import { City } from "./city";
 import { DISASTER_BALANCE, TileType as T } from "./constants";
 import { GameEngine } from "./engine";
 import { mulberry32, type RNG } from "./rng";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 const { disasterDamageCost, fire } = DISASTER_BALANCE;
 // 乱数を固定し、起きることを選ぶ。
@@ -202,4 +207,35 @@ test("燃えている施設を撤去して建て直すと、前の火では焼�
   expect(engine.build(5, 5)).toBe(true);
   for (let month = 0; month < 6; month++) engine.monthlyUpdate();
   expect(count(state.map, (type) => type === T.PARK)).toBe(4);
+});
+
+test("燃えている建物が病気で更地になると、火も消えて、建て直した店は焼けない", () => {
+  const engine = field(NOTHING);
+  const { state } = engine;
+  state.map[5][5] = T.RESIDENTIAL_L1;
+  state.fireMap[5][5] = 6;
+  state.diseaseMap[5][5] = DISASTER_BALANCE.disease.outbreakThreshold + 1;
+  engine.monthlyUpdate();
+  expect([state.map[5][5], state.fireMap[5][5]]).toEqual([T.EMPTY, 0]);
+  state.buildMode = "commercial";
+  expect(engine.build(5, 5)).toBe(true);
+  engine.monthlyUpdate();
+  expect(state.map[5][5]).toBe(T.COMMERCIAL_L1);
+  expect(state.lastReport.disaster).toBe(0);
+});
+
+test("以前のセーブの空き地と道路に残る火は、読み込んだときに消える", () => {
+  let saved: string | null = null;
+  vi.stubGlobal("localStorage", {
+    getItem: () => saved,
+    setItem: (_: string, value: string) => (saved = value),
+  });
+  const old = new City(false, "small");
+  const { map, fireMap } = old.engine.state;
+  map[5][5] = T.POWER_PLANT;
+  map[5][7] = T.ROAD;
+  for (const x of [5, 6, 7]) fireMap[5][x] = 8;
+  old.save();
+  const city = City.load();
+  expect(city?.engine.state.fireMap[5].slice(5, 8)).toEqual([8, 0, 0]);
 });
