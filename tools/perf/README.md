@@ -112,4 +112,5 @@ node tools/perf/browser/run.mjs --out tools/perf/results/browser.md
 ## 結果
 
 - [描画なし](results/headless.md)
-- [ブラウザ](results/browser.md)
+- [ブラウザ](results/browser.md)（⑤-1B）
+- ⑤-2の前後：[変更前](results/browser-bake-before.md)、[変更後1回目](results/browser-bake-after.md)、[変更後2回目](results/browser-bake-after-2.md)

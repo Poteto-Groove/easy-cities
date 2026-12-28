@@ -74,7 +74,7 @@ export function install(): void {
     if (!(self instanceof World)) throw new Error("World がありません");
     probe.world = self;
     if (!baked) {
-      // 描画データを作る Batch は公開されていないため、実物から型をたどる。
+      // 描画データを作る Batch は、World が実際に使っている物から型をたどる。
       const batch: unknown = Reflect.get(self, "blocks");
       const prototype =
         typeof batch === "object" && batch !== null ? Reflect.getPrototypeOf(batch) : null;
