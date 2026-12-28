@@ -20,6 +20,7 @@ import {
   type RailDraft,
   type RailPoint,
 } from "../../src/rail";
+import { createInventory } from "../../src/inventory";
 import { sectionUsage } from "../../src/rail-usage";
 import { mulberry32, type RNG } from "../../src/rng";
 import { river } from "../../src/world";
@@ -206,6 +207,7 @@ function dense(size: MapSize): City {
       colors[1],
     );
   city.engine.rail = rail;
+  city.engine.inventory = createInventory(map);
   state.money = 100_000_000;
   city.engine.calculatePopulation();
   return city;
@@ -234,6 +236,7 @@ export function violations(city: City): string[] {
     if (draftFaults(rail, sites, draftOf(rail, line)).length) found.push(`線形の不備 ${line.name}`);
   const { tracks, lines, services } = city.railIssues;
   if (tracks || lines || services) found.push("復元時に鉄道が修復された");
+  if (city.inventoryLocked) found.push("在庫の台帳が地図と合わない");
   return found;
 }
 
@@ -297,11 +300,15 @@ export function crowdedLine(rail: Rail, commuteOf: (rail: Rail) => Commute) {
   };
 }
 
-/** 永続化する内容と、そこから求め直す通勤の結果。都市が同じかを比べる。 */
+/**
+ * 永続化する内容と、そこから求め直す通勤の結果。都市が同じかを比べる。
+ * 在庫は街に影響しないため除き、在庫を入れる前の照合値と比べられるようにする。
+ */
 export function outcome(city: City): string {
   const { states, factors, levels, lineRiders, railSections, ...rest } = city.commute();
+  const { inventory: _, ...town }: Record<string, unknown> = JSON.parse(saveCity(city));
   return JSON.stringify([
-    saveCity(city),
+    JSON.stringify(town),
     { ...rest, states: [...states], factors: [...factors], levels: [...levels] },
     [...lineRiders],
     [...railSections],

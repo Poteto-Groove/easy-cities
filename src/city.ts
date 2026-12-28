@@ -11,6 +11,14 @@ import {
 import { planCommute, type Commute } from "./commute";
 import { GameEngine, type GameState } from "./engine";
 import {
+  closeMonth,
+  createInventory,
+  readInventory,
+  runMonth,
+  writeInventory,
+  type MonthReport,
+} from "./inventory";
+import {
   applyDraft,
   draftFaults,
   quoteDraft,
@@ -129,6 +137,10 @@ export class City {
   railIssues: RailLoad["dropped"] = { tracks: 0, lines: 0, services: 0 };
   /** この版では読めない鉄道データ。残したまま保存し、鉄道の編集を止める。 */
   private foreignRail: unknown = undefined;
+  /** 直近の月の在庫の動き。保存しないため、読み込んだ直後は次の月次処理まで null。 */
+  stockReport: MonthReport | null = null;
+  /** 読めない在庫データ。残したまま保存し、在庫の更新を止める。 */
+  private foreignInventory: unknown = undefined;
 
   constructor(starter = true, size: MapSize = "medium") {
     this.engine = new GameEngine({
@@ -143,6 +155,7 @@ export class City {
     for (const row of state.map) row.fill(T.EMPTY);
     if (starter) {
       seedTown(state);
+      this.engine.inventory = createInventory(state.map);
       this.engine.monthlyUpdate();
     } else {
       this.engine.calculatePopulation();
@@ -201,11 +214,18 @@ export class City {
     this.engine.updateInfrastructure();
     // 沿道が住宅で埋まる前に、枝道の場所を確保する。
     this.growStreets();
-    const { factors, jams } = this.commute();
+    const { factors, jams, flows } = this.commute();
+    // 成長後の能力は翌月から使う。在庫の結果は、街の成長と収支に使わない。
+    const { inventory, canDevelop } = this.engine;
+    const stocks =
+      inventory &&
+      runMonth(inventory, { map: s.map, allowed: canDevelop, flows, month: s.month });
     this.engine.housingFactors = factors;
     this.engine.grow();
     const opening = s.money;
     this.engine.monthlyUpdate();
+    // 今月の焼失と降格による廃棄まで入れて締める。
+    if (inventory && stocks) this.stockReport = closeMonth(inventory, stocks);
     // 毎月計算し直した基礎値に一度だけ適用する。
     s.comfort = Math.max(0, s.comfort - this.comfortPenalty);
     // 基本税率・標準予算での月次決算を政策適用後の値に置き換える。
@@ -225,6 +245,11 @@ export class City {
 
   get railLocked(): boolean {
     return this.foreignRail !== undefined;
+  }
+
+  /** 在庫データを読めず、在庫の更新と表示を止めているか。 */
+  get inventoryLocked(): boolean {
+    return this.engine.inventory === null;
   }
 
   /** 下書きを今の都市で検証し、成り立つときだけ建設費を払って反映する。 */
@@ -326,7 +351,7 @@ export class City {
 
   save(): boolean {
     const { tax, budget, autoStreets, level, achievements, history } = this;
-    const state = this.engine.state;
+    const { state, inventory } = this.engine;
     try {
       localStorage.setItem(
         SAVE_KEY,
@@ -339,6 +364,9 @@ export class City {
           autoStreets,
           streetBlocks: [...this.engine.streetBlocks],
           rail: this.foreignRail ?? writeRail(this.engine.rail),
+          inventory: inventory ? writeInventory(inventory) : this.foreignInventory,
+          // 止めている間に地図が変わり、古い台帳と偶然一致しても使わない。
+          inventoryLocked: this.inventoryLocked || undefined,
           level,
           achievements,
           history,
@@ -400,6 +428,13 @@ export class City {
       city.engine.rail = rail;
       city.foreignRail = foreign;
       city.railIssues = dropped;
+      // 項目のない旧データだけを地図から初期化する。読めないデータは補充せず、元のまま残す。
+      const { inventory: stocks, inventoryLocked } = data;
+      if (inventoryLocked) city.engine.inventory = null;
+      else
+        city.engine.inventory =
+          stocks === undefined ? createInventory(state.map) : readInventory(stocks, state.map);
+      if (city.inventoryLocked) city.foreignInventory = stocks;
       city.level = level;
       city.achievements = achievements;
       city.history = history.slice(-60);
