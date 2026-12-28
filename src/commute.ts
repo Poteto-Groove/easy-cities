@@ -186,43 +186,22 @@ export function allot(
   return result;
 }
 
-export function planCommute({ map, allowed, rail }: CommuteSite): Commute {
+/**
+ * 道路の並びと、各マスから歩いて出る道路。道路の番号はマス番号の昇順で、-1 は道路なし。
+ * links は道路ごとに、DIRECTIONS の順で隣の道路を持つ。通勤と在庫の計算で共用する。
+ */
+export function roadAccess({ map, allowed }: Pick<CommuteSite, "map" | "allowed">) {
   const n = map.length;
-  const { near, far, trunkTime, localTime, farFactor, unreachableFactor } = COMMUTE_MODEL;
-  const { trunkCapacity, localCapacity, busSeats, busReach } = COMMUTE_MODEL;
-  const states = new Uint8Array(n * n);
-  const factors = new Float32Array(n * n).fill(1);
-  const counts = Array<number>(8).fill(0);
-  const levels = new Uint8Array(n * n);
-  const jams = { trunk: 0, local: 0 };
-  const lineRiders = new Map(rail?.lines.map(({ id }) => [id, 0]));
-  // 誰も乗らない線路も0人として返し、確定前の線路と区別できるようにする。
-  const unused = (seats: number): RailSection => ({ seats, riders: 0, denied: 0, rerouted: 0 });
-  const railSections: Commute["railSections"] = new Map();
-  for (const { tracks, service } of rail?.lines ?? []) {
-    const { seats } = RAIL_MODEL.services[service];
-    for (const id of tracks) railSections.set(id, [unused(seats), unused(seats)]);
-  }
   const inside = (x: number, z: number) => x >= 0 && z >= 0 && x < n && z < n;
-
-  // 地図の大半は道路ではないため、道路だけに番号を振って計算する。番号はマス番号の昇順。
+  // 地図の大半は道路ではないため、道路だけに番号を振って計算する。
   const roads: number[] = [];
   const roadAt = new Int32Array(n * n).fill(-1);
-  const trunk: boolean[] = [];
-  const stations: number[] = [];
-  const occupied: number[] = [];
   for (let z = 0; z < n; z++)
-    for (let x = 0; x < n; x++) {
-      const tile = map[z][x];
-      if (tile > 0) occupied.push(z * n + x);
-      else if (tile === TileType.STATION) stations.push(z * n + x);
-      else if (tile !== TileType.EMPTY && isRoad(tile)) {
+    for (let x = 0; x < n; x++)
+      if (isRoad(map[z][x])) {
         roadAt[z * n + x] = roads.length;
         roads.push(z * n + x);
-        trunk.push(tile === TileType.ROAD);
-        levels[z * n + x] = 1;
       }
-    }
 
   // 徒歩2マス以内の最寄りの道路。近さが同じならマス番号の小さい道路を選ぶ。
   const access = new Int32Array(n * n).fill(-1);
@@ -248,6 +227,42 @@ export function planCommute({ map, allowed, rail }: CommuteSite): Commute {
       }
     }
   });
+  return { roads, roadAt, links, access };
+}
+
+export function planCommute({ map, allowed, rail }: CommuteSite): Commute {
+  const n = map.length;
+  const { near, far, trunkTime, localTime, farFactor, unreachableFactor } = COMMUTE_MODEL;
+  const { trunkCapacity, localCapacity, busSeats, busReach } = COMMUTE_MODEL;
+  const states = new Uint8Array(n * n);
+  const factors = new Float32Array(n * n).fill(1);
+  const counts = Array<number>(8).fill(0);
+  const levels = new Uint8Array(n * n);
+  const jams = { trunk: 0, local: 0 };
+  const lineRiders = new Map(rail?.lines.map(({ id }) => [id, 0]));
+  // 誰も乗らない線路も0人として返し、確定前の線路と区別できるようにする。
+  const unused = (seats: number): RailSection => ({ seats, riders: 0, denied: 0, rerouted: 0 });
+  const railSections: Commute["railSections"] = new Map();
+  for (const { tracks, service } of rail?.lines ?? []) {
+    const { seats } = RAIL_MODEL.services[service];
+    for (const id of tracks) railSections.set(id, [unused(seats), unused(seats)]);
+  }
+  const inside = (x: number, z: number) => x >= 0 && z >= 0 && x < n && z < n;
+
+  const { roads, roadAt, links, access } = roadAccess({ map, allowed });
+  const trunk: boolean[] = [];
+  const stations: number[] = [];
+  const occupied: number[] = [];
+  for (let z = 0; z < n; z++)
+    for (let x = 0; x < n; x++) {
+      const tile = map[z][x];
+      if (tile > 0) occupied.push(z * n + x);
+      else if (tile === TileType.STATION) stations.push(z * n + x);
+      else if (tile !== TileType.EMPTY && isRoad(tile)) {
+        trunk.push(tile === TileType.ROAD);
+        levels[z * n + x] = 1;
+      }
+    }
 
   const homes = new Map<number, number>();
   const jobs = new Map<number, number>();
