@@ -365,6 +365,8 @@ export class City {
           streetBlocks: [...this.engine.streetBlocks],
           rail: this.foreignRail ?? writeRail(this.engine.rail),
           inventory: inventory ? writeInventory(inventory) : this.foreignInventory,
+          // 止めている間に地図が変わり、古い台帳と偶然一致しても使わない。
+          inventoryLocked: this.inventoryLocked || undefined,
           level,
           achievements,
           history,
@@ -427,9 +429,11 @@ export class City {
       city.foreignRail = foreign;
       city.railIssues = dropped;
       // 項目のない旧データだけを地図から初期化する。読めないデータは補充せず、元のまま残す。
-      const { inventory: stocks } = data;
-      city.engine.inventory =
-        stocks === undefined ? createInventory(state.map) : readInventory(stocks, state.map);
+      const { inventory: stocks, inventoryLocked } = data;
+      if (inventoryLocked) city.engine.inventory = null;
+      else
+        city.engine.inventory =
+          stocks === undefined ? createInventory(state.map) : readInventory(stocks, state.map);
       if (city.inventoryLocked) city.foreignInventory = stocks;
       city.level = level;
       city.achievements = achievements;

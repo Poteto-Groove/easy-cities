@@ -560,7 +560,7 @@ describe("都市への反映", () => {
       for (let i = 0; i < 24; i++) city.tick();
       const used = random.mock.calls.length;
       city.save();
-      const { inventory: kept, ...rest } = store.read();
+      const { inventory: kept, inventoryLocked: _, ...rest } = store.read();
       return { used, rest, commute: city.commute(), locked: city.inventoryLocked, kept };
     };
     const active = run(saved.inventory);
@@ -652,10 +652,55 @@ describe("保存と移行", () => {
       random(11);
       return Array.from({ length: 12 }, () => {
         city.tick();
-        return [reported(city).totals.closing, writeInventory(ledger(city))];
+        return [reported(city), writeInventory(ledger(city))];
       });
     };
     expect(track(reload())).toEqual(track(straight));
+  });
+
+  test("月の途中の開業と廃止は、保存して読み込んでも同じ月報になる", () => {
+    stubStorage();
+    const city = village();
+    build(city, "commercial", 12, 19);
+    build(city, "demolish", 12, 19);
+    build(city, "commercial", 12, 19);
+    build(city, "industrial", 14, 19);
+    build(city, "demolish", 14, 19);
+    city.save();
+    const loaded = reload();
+    expect(ledger(loaded)).toEqual(ledger(city));
+    loaded.save();
+    const again = reload();
+    for (const each of [city, loaded, again]) each.tick();
+    const { opening, broughtIn, discarded } = reported(city).totals;
+    expect([opening, broughtIn, discarded]).toEqual([0, 200, 100]);
+    expect(reported(loaded)).toEqual(reported(city));
+    expect(reported(again)).toEqual(reported(city));
+  });
+
+  test("読めない在庫は、あとから地図と一致しても使わない", () => {
+    const store = stubStorage();
+    const city = village();
+    city.save();
+    const stale = {
+      version: 1,
+      nextId: 2,
+      factories: [],
+      shops: [1, id(12, 19), 77],
+      opened: [],
+      closedFactories: [],
+      closedShops: [],
+    };
+    store.write({ ...store.read(), inventory: stale });
+    const loaded = reload();
+    expect(loaded.inventoryLocked).toBe(true);
+    build(loaded, "commercial", 12, 19);
+    loaded.save();
+    const again = reload();
+    expect(again.inventoryLocked).toBe(true);
+    again.save();
+    expect(reload().inventoryLocked).toBe(true);
+    expect(store.read().inventory).toEqual(stale);
   });
 
   test("知らない版は元のまま書き戻し、街は続けて遊べる", () => {
@@ -690,6 +735,9 @@ describe("保存と移行", () => {
       nextId: 3,
       factories: [2, factory, 0],
       shops: [1, shop, 100],
+      opened: [1, 2],
+      closedFactories: [],
+      closedShops: [],
     });
     const broken: [string, unknown][] = [
       ["null", null],
@@ -714,6 +762,13 @@ describe("保存と移行", () => {
       ["用途の不一致", { ...good, shops: [2, factory, 0], factories: [1, shop, 100] }],
       ["空き地の事業所", { ...good, nextId: 4, shops: [1, shop, 100, 3, 0, 100] }],
       ["事業所の不足", { ...good, factories: [] }],
+      ["次の番号が大きすぎる", { ...good, nextId: Number.MAX_SAFE_INTEGER }],
+      ["開業の記録がない", { ...good, opened: undefined }],
+      ["開業の記録の番号がない", { ...good, opened: [1, 2, 9] }],
+      ["開業の記録の重複", { ...good, opened: [1, 1] }],
+      ["廃止の記録がない", { ...good, closedShops: undefined }],
+      ["廃止した番号が営業中", { ...good, closedShops: [1, shop, 100] }],
+      ["廃止した在庫が負", { ...good, nextId: 4, closedShops: [3, shop, -1] }],
     ];
     for (const [name, inventory] of broken) {
       store.write({ ...saved, inventory });

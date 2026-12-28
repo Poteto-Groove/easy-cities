@@ -14,9 +14,9 @@ export type Inventory = {
   businesses: Map<number, Business>;
   /** マス番号（z * n + x）から事業所の番号。 */
   at: Map<number, number>;
-  /** 前回の月報を締めてから開業した事業所と、持ち込んだ個数。保存しない。 */
+  /** 前回の月報を締めてから開業した事業所と、持ち込んだ個数。 */
   opened: Map<number, number>;
-  /** 前回の月報を締めてから廃止した事業所。stock は廃棄した個数。保存しない。 */
+  /** 前回の月報を締めてから廃止した事業所。stock は廃棄した個数。 */
   closed: Business[];
 };
 
@@ -63,6 +63,8 @@ export type MonthReport = {
 };
 
 const VERSION = 1;
+/** 読み込める次の番号の上限。超える値は壊れたデータとみなし、発番で安全な整数を超えないようにする。 */
+const MAX_NEXT_ID = 2 ** 50;
 
 /** 用途番号から、工場か商店かと、定格の月産・月販、保管上限を求める。ほかの用途は null。 */
 export function businessSpec(
@@ -294,48 +296,73 @@ export function closeMonth(
   return { month, rows, totals };
 }
 
-/** 項目名を繰り返さず、番号、マス番号（z * n + x）、在庫の順に並べる。 */
-export function writeInventory({ nextId, businesses, n }: Inventory) {
-  const factories: number[] = [];
-  const shops: number[] = [];
-  for (const { id, x, z, kind, stock } of businesses.values())
-    (kind === "factory" ? factories : shops).push(id, z * n + x, stock);
-  return { version: VERSION, nextId, factories, shops };
+/**
+ * 項目名を繰り返さず、番号、マス番号（z * n + x）、在庫の順に並べる。
+ * 月報を締める前に開業した店と工場はまだ売買していないため、番号だけ残せば在庫が持ち込み数になる。
+ */
+export function writeInventory({ nextId, businesses, n, opened, closed }: Inventory) {
+  const pack = (list: Iterable<Business>, wanted: BusinessKind) => {
+    const packed: number[] = [];
+    for (const { id, x, z, kind, stock } of list)
+      if (kind === wanted) packed.push(id, z * n + x, stock);
+    return packed;
+  };
+  return {
+    version: VERSION,
+    nextId,
+    factories: pack(businesses.values(), "factory"),
+    shops: pack(businesses.values(), "shop"),
+    opened: [...opened.keys()],
+    closedFactories: pack(closed, "factory"),
+    closedShops: pack(closed, "shop"),
+  };
 }
 
 /** 保存した台帳を地図と照合して読む。1か所でも合わなければ null を返し、補充も修復もしない。 */
 export function readInventory(raw: unknown, map: readonly (readonly number[])[]): Inventory | null {
   if (typeof raw !== "object" || raw === null) return null;
-  const { version, nextId, factories, shops } = raw as Record<string, unknown>;
-  if (version !== VERSION || !isCount(nextId)) return null;
+  const { version, nextId, opened, ...lists } = raw as Record<string, unknown>;
+  if (version !== VERSION || !isCount(nextId) || nextId > MAX_NEXT_ID) return null;
   const n = map.length;
   const found: Business[] = [];
+  const closed: Business[] = [];
   const at = new Map<number, number>();
-  const ids = new Set<number>();
-  for (const [kind, list] of [
-    ["factory", factories],
-    ["shop", shops],
+  const stocks = new Map<number, number>();
+  for (const [kind, list, open] of [
+    ["factory", lists.factories, true],
+    ["shop", lists.shops, true],
+    ["factory", lists.closedFactories, false],
+    ["shop", lists.closedShops, false],
   ] as const) {
     if (!Array.isArray(list) || list.length % 3) return null;
     for (let i = 0; i < list.length; i += 3) {
       const [id, cell, stock]: unknown[] = list.slice(i, i + 3);
-      if (!isCount(id) || !id || id >= nextId || ids.has(id)) return null;
-      if (!isCount(cell) || cell >= n * n || at.has(cell) || !isCount(stock)) return null;
+      if (!isCount(id) || !id || id >= nextId || stocks.has(id)) return null;
+      if (!isCount(cell) || cell >= n * n || !isCount(stock)) return null;
       const [x, z] = [cell % n, Math.floor(cell / n)];
-      if (businessSpec(map[z][x])?.kind !== kind) return null;
-      ids.add(id);
+      stocks.set(id, stock);
+      (open ? found : closed).push({ id, x, z, kind, stock });
+      if (!open) continue;
+      if (at.has(cell) || businessSpec(map[z][x])?.kind !== kind) return null;
       at.set(cell, id);
-      found.push({ id, x, z, kind, stock });
     }
   }
   const placed = map.reduce((sum, row) => sum + row.filter((tile) => businessSpec(tile)).length, 0);
-  if (found.length !== placed) return null;
-  found.sort((a, b) => a.id - b.id);
+  if (found.length !== placed || !Array.isArray(opened)) return null;
+  const broughtIn = new Map<number, number>();
+  for (const id of opened) {
+    const stock = stocks.get(id);
+    if (stock === undefined || broughtIn.has(id)) return null;
+    broughtIn.set(id, stock);
+  }
+  for (const list of [found, closed]) list.sort((a, b) => a.id - b.id);
   return {
     ...emptyInventory(n),
     nextId,
     businesses: new Map(found.map((business) => [business.id, business])),
     at,
+    opened: broughtIn,
+    closed,
   };
 }
 
