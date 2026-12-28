@@ -232,10 +232,57 @@ el("help").onclick = () =>
 <h3>4　黒字を維持する</h3>上の資金欄から税率と予算を調整します。資金がマイナスになると破産です。人口15,000人で空港が解放されます。
 <hr>左ドラッグで移動・建設、右ドラッグで回転、ホイールでズーム。建設中は中ドラッグで移動。Esc で解除、Space で一時停止。1〜8 で従来のツール、9 で業務区を選択。`,
   );
-const save = () =>
-  toast(
-    city.save() ? "都市を保存しました" : "保存できません。ブラウザの空き容量を確認してください",
+const save = () => {
+  if (City.unreadable !== null) rescue();
+  else
+    toast(
+      city.save()
+        ? "都市を保存しました"
+        : (blockedText() ?? "保存できません。ブラウザの空き容量を確認してください"),
+    );
+};
+/** 保存を止めている理由と、再開のしかた。止めていなければ null。 */
+function blockedText(): string | null {
+  if (!City.saveBlocked) return null;
+  return City.unreadable === null
+    ? "ブラウザの保存領域を読めず、保存を止めています。「保存から再開」で読み直せます"
+    : "前の街を守るため、自動保存を止めています。「今すぐ保存」から再開できます";
+}
+/** 都市メニューの、保存についての説明。 */
+const saveNote = () =>
+  `${blockedText() ?? "このブラウザに自動保存します。新しい都市を開始すると現行版の保存データを上書きします。旧3D版の都市は別枠に残ります"}。`;
+/** 読めないセーブを上書きする前に、元のデータの扱いを選んでもらう。閉じても保護は続く。 */
+function rescue() {
+  modal(
+    "前の街を読み込めませんでした",
+    `<strong>元のデータを守るため、自動保存を止めています。</strong>
+ <p>保存データが壊れているか、新しい版で作られています。</p>
+ <p><button id="rescue-file">元のデータをファイルに保存</button></p>
+ <p>いま表示している街で遊ぶ場合は、元のデータをこのブラウザの別の場所に1つ残してから、保存を再開します。${City.hasBackup ? "以前に残したデータは、今回のものに置き換わります。" : ""}</p>
+ <p><button id="rescue-start">この街で始める</button></p>
+ <p id="rescue-error" role="alert"></p>
+ <small>この画面を閉じても、元のデータは消えません。都市メニューの「今すぐ保存」で、もう一度開けます。</small>`,
   );
+  el("rescue-file").onclick = () => {
+    const raw = City.unreadable;
+    if (raw === null) return;
+    const url = URL.createObjectURL(new Blob([raw], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "easy-cities-3d-unreadable.json";
+    link.click();
+    // 保存が始まる前に消すと、空のファイルになるブラウザがある。
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  };
+  el("rescue-start").onclick = () => {
+    if (City.setAside()) {
+      dialog.close();
+      save();
+    } else
+      el("rescue-error").textContent =
+        "空き容量が足りず、元のデータを残せませんでした。保存は止めたままです。";
+  };
+}
 function replace(next: City) {
   city = next;
   elapsed = 0;
@@ -250,7 +297,7 @@ function menu() {
   modal(
     state().gameOver ? "破産しました" : "都市メニュー",
     `
- <p>このブラウザに自動保存します。新しい都市を開始すると現行版の保存データを上書きします。旧3D版の都市は別枠に残ります。</p>
+ <p id="save-note">${saveNote()}</p>
  <button id="save">今すぐ保存</button> <button id="load">保存から再開</button>
  <h3>新しい都市</h3><select id="size"><option value="small">小 64 × 64</option><option value="medium" selected>中 128 × 128</option><option value="large">大 256 × 256</option></select>
  <p><button id="starter">初期都市から</button> <button id="empty">更地から</button></p>
@@ -280,14 +327,18 @@ function menu() {
       replace(next);
       railNotice();
     }
-    else toast("読み込めるデータがありません");
+    else if (City.unreadable !== null) rescue();
+    else {
+      el("save-note").textContent = saveNote();
+      toast(blockedText() ?? "読み込めるデータがありません");
+    }
   };
   for (const key of ["starter", "empty"])
     el(key).onclick = () => {
       const size = (el("size") as HTMLSelectElement).value as MapSize;
       modal(
         "新しい都市を開始しますか？",
-        "<p>現在の都市は上書きされます。</p><button id='ok'>開始する</button> <button id='back'>戻る</button>",
+        `<p>${City.saveBlocked ? "画面の都市が新しくなります。前の街の保存データは残ります。" : "現在の都市は上書きされます。"}</p><button id='ok'>開始する</button> <button id='back'>戻る</button>`,
       );
       el("back").onclick = menu;
       el("ok").onclick = () => {
@@ -618,7 +669,8 @@ function frame(now: number) {
     world.rebuild(city.engine);
     hud();
     railUi.refresh();
-    if (state().month % 3 === 0 && !city.save()) toast("自動保存に失敗しました");
+    if (state().month % 3 === 0 && !city.save())
+      toast(blockedText() ?? "自動保存に失敗しました");
     if (state().gameOver) menu();
   }
   world.draw(delta, day);
@@ -631,5 +683,7 @@ if (bulletin.unread) {
   if (!state().gameOver && bulletin.announce()) toast("都市メニューに新しいお知らせがあります");
 }
 railNotice();
+// 保存を止めていれば、理由を知らせる。
+if (City.saveBlocked) save();
 if (state().gameOver) menu();
 requestAnimationFrame(frame);

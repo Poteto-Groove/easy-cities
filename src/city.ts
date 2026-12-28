@@ -39,6 +39,12 @@ import { planStreets } from "./streets";
 
 // v1 は求人を含む人口履歴を持つため、読み替えず別枠で保持する。
 const SAVE_KEY = "easy-cities-3d-v2";
+/** 読めなかったデータの退避先。1つだけ残す。 */
+const BACKUP_KEY = "easy-cities-3d-v2-unreadable";
+/** 保存先にある、読めなかったデータ。退避するまで、どの都市も上書きしない。 */
+let unreadable: string | null = null;
+/** 保存領域そのものを読めなかったか。都市があるかもしれないため、読み直せるまで保存を止める。 */
+let accessFailed = false;
 export const LEVELS = [0, 1200, 5000, 15000] as const;
 /** 路線を確定できない理由。cost は見積もりの変化、money は資金不足。 */
 export type RailRefusal =
@@ -349,7 +355,41 @@ export class City {
     }
   }
 
+  /** 読めなかった元のデータ。null でない間は保存を止めている。 */
+  static get unreadable(): string | null {
+    return unreadable;
+  }
+
+  /** 元のデータを守るために保存を止めているか。 */
+  static get saveBlocked(): boolean {
+    return unreadable !== null || accessFailed;
+  }
+
+  /** 以前に退避したデータがあるか。次の退避で置き換わる。確かめられなければ、あるとみなす。 */
+  static get hasBackup(): boolean {
+    try {
+      return localStorage.getItem(BACKUP_KEY) !== null;
+    } catch {
+      return true;
+    }
+  }
+
+  /** 読めなかったデータを退避して、保存を再開する。退避できなければ止めたままにする。 */
+  static setAside(): boolean {
+    try {
+      // 読み込んだ後に別のタブが書き換えていれば今の内容を、消えていれば手元の分を残す。
+      const raw = localStorage.getItem(SAVE_KEY) ?? unreadable;
+      if (raw !== null) localStorage.setItem(BACKUP_KEY, raw);
+      unreadable = null;
+      accessFailed = false;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   save(): boolean {
+    if (City.saveBlocked) return false;
     const { tax, budget, autoStreets, level, achievements, history } = this;
     const { state, inventory } = this.engine;
     try {
@@ -378,10 +418,25 @@ export class City {
     }
   }
 
+  /** 保存した都市を開く。null のとき、データがないのか読めないのかは saveBlocked で分かる。 */
   static load(): City | null {
+    let raw: string | null;
     try {
-      const raw = localStorage.getItem(SAVE_KEY);
-      if (!raw) return null;
+      raw = localStorage.getItem(SAVE_KEY);
+      accessFailed = false;
+    } catch {
+      accessFailed = true;
+      return null;
+    }
+    // 読めなかったデータが保存先から消えていても、手元の分を退避するまで保護を続ける。
+    if (raw === null) return null;
+    const city = City.restore(raw);
+    unreadable = city ? null : raw;
+    return city;
+  }
+
+  private static restore(raw: string): City | null {
+    try {
       const data: Record<string, unknown> = JSON.parse(raw);
       const { size, tax, budget, level, achievements, history, report } = data;
       if (size !== "small" && size !== "medium" && size !== "large") return null;
