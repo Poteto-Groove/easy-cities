@@ -40,7 +40,7 @@ export class Batch {
     const matrices = new Float32Array(count * 16);
     const colors = new Float32Array(count * 3);
     this.rows.forEach(([x, y, z, w, h, d, c, a = 0, b = 0], i) => {
-      if (a || b) {
+      if (a !== 0 || b !== 0) {
         dummy.position.set(x, y, z);
         dummy.scale.set(w, h, d);
         dummy.rotation.set(0, a, b, "YXZ");
@@ -63,6 +63,7 @@ export class Batch {
       colors[i * 3 + 2] = blue;
     });
     // 個数を渡して作ると、全部の部品に仮の行列が書き込まれる。0個で作り、値を入れてから個数を決める。
+    // Three.js は作成時の個数を超えないよう求めているが、配列ごと替えるため足りる。更新時は要確認。
     const mesh = new T.InstancedMesh(this.geometry, material, 0);
     mesh.instanceMatrix = new T.InstancedBufferAttribute(matrices, 16);
     mesh.instanceColor = new T.InstancedBufferAttribute(colors, 3);

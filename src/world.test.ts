@@ -34,7 +34,8 @@ function expectSame(mesh: T.InstancedMesh, rows: readonly Row[]) {
   expect(mesh.count).toBe(rows.length);
   expect(mesh.instanceMatrix.array).toEqual(right.instanceMatrix.array);
   expect(mesh.instanceColor?.array).toEqual(right.instanceColor?.array);
-  expect(mesh.instanceColor?.itemSize).toBe(3);
+  expect([mesh.instanceMatrix.itemSize, mesh.instanceMatrix.count]).toEqual([16, rows.length]);
+  expect([mesh.instanceColor?.itemSize, mesh.instanceColor?.count]).toEqual([3, rows.length]);
 }
 
 const COLORS = ["#42798f", "#87c643", "#fff8e8", "#000000", "#1c2b36", "#f74639"];
@@ -72,6 +73,16 @@ describe("描画データの作成", () => {
     const matrix = (i: number) => mesh.instanceMatrix.array.slice(i * 16, i * 16 + 16);
     expect(matrix(0)).not.toEqual(matrix(2));
     expect(matrix(1)).not.toEqual(matrix(2));
+  });
+
+  test("回転が数値でないときも、前の計算と同じ値になる", () => {
+    const turns = [
+      [NaN, 0],
+      [0, NaN],
+      [NaN, NaN],
+    ];
+    const rows = turns.map(([a, b]): Row => [1.5, 0.4, 2.5, 0.4, 0.14, 0.3, "#5aae48", a, b]);
+    expectSame(bake(rows), rows);
   });
 
   test("同じ入れ物で作り直しても、前の部品や色が残らない", () => {
