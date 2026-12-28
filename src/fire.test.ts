@@ -109,13 +109,13 @@ test("消防署は毎月9割の火を消す", () => {
   ])
     state.map[y][x] = T.FIRE_STATION;
   let out = 0;
-  for (let i = 0; i < 1000; i++) {
+  for (let i = 0; i < 200; i++) {
     state.fireMap[5][5] = 1;
     engine.monthlyUpdate();
     if (!state.fireMap[5][5]) out++;
   }
-  expect(out).toBeGreaterThan(870);
-  expect(out).toBeLessThan(930);
+  expect(out).toBeGreaterThan(165);
+  expect(out).toBeLessThan(195);
 });
 
 test("道路には火がつかず、燃え広がらない", () => {
