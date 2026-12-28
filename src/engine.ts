@@ -24,6 +24,7 @@ import {
 } from "./constants";
 import type { RNG } from "./rng";
 import { defaultRng } from "./rng";
+import { closeBusiness, createInventory, openBusiness, type Inventory } from "./inventory";
 import { cutStation, emptyRail, underRail, type Rail } from "./rail";
 
 // ゲーム設定インターフェース
@@ -116,6 +117,11 @@ export class GameEngine {
 
   /** 線路と路線。更新時は差し替え、直接書き換えない。保存は City が扱う。 */
   rail: Rail = emptyRail();
+  /**
+   * 工場と商店の在庫。読めない保存データがある間は null で、更新を止める。保存は City が扱う。
+   * 地図へ直接書き込んだら createInventory で作り直す。
+   */
+  inventory: Inventory | null;
 
   // state へのアクセスは getter/setter 経由（setter はキャッシュ無効化のフックを持つ）
   get state(): GameState {
@@ -201,6 +207,7 @@ export class GameEngine {
     };
     // 初期に中央に駅を配置
     this.placeInitialStation();
+    this.inventory = createInventory(this._state.map);
 
     console.log(
       `🎮 Game initialized - Difficulty: ${difficulty}, Initial Money: ${config.initialMoney}, Maintenance: ${config.maintenanceMultiplier}x, Disasters: ${config.disasterRateMultiplier}x`,
@@ -217,6 +224,7 @@ export class GameEngine {
     if (!size || (size.width === 1 && size.height === 1)) {
       map[y][x] = TileType.EMPTY;
       fireMap[y][x] = 0;
+      if (this.inventory) closeBusiness(this.inventory, x, y);
       return;
     }
     const covered = new Set<number>();
@@ -378,6 +386,7 @@ export class GameEngine {
       if (tileType === TileType.STATION) {
         this.boostMap = null;
       }
+      if (this.inventory) openBusiness(this.inventory, x, y, tileType);
 
       console.log(
         "✅ Building placed, tileType:",
@@ -1287,6 +1296,7 @@ export class GameEngine {
       settings: this.state.settings,
     };
     this.placeInitialStation();
+    this.inventory = createInventory(this.state.map);
   }
 
   // 速度設定
@@ -1570,6 +1580,7 @@ export class GameEngine {
       tile === TileType.OFFICE_L1
     ) {
       this.state.map[y][x] = TileType.EMPTY;
+      if (this.inventory) closeBusiness(this.inventory, x, y);
     } else if (isZone(tile)) {
       this.state.map[y][x] = tile - 1;
     }

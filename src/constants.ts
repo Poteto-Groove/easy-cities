@@ -424,6 +424,14 @@ export const COMMUTE_MODEL = {
   jamUpkeep: 20, // 容量を超えた幹線1マスに加わる月間維持費
 };
 
+// 日用品の在庫。個数はすべて月あたり。街の成長・収支・交通には使わない。
+export const INVENTORY_MODEL = {
+  factory: { perJob: 10, storageMonths: 6 }, // 求人1人あたりの月産と、倉庫に入る月数
+  shop: { perJob: 10, storageMonths: 2 }, // 求人1人あたりの月販と、開業時の在庫・保管上限の月数
+  demandPerResident: 1, // 住民1人が買う個数。働いていない人も含む
+  shopReach: 8, // 住宅の接続道路から買いに行ける道路の長さ（マス）
+};
+
 // 細街路の自動生成。間隔4マスで初期都市と同じ3×3マスの街区ができる。
 export const STREET_BALANCE = {
   monthlyLimit: 1, // 1か月に敷く本数の上限
