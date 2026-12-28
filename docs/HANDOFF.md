@@ -183,4 +183,4 @@ node tools/perf/browser/run.mjs
 | 計測の再現 | [手順](../tools/perf/README.md)・[描画なし](../tools/perf/results/headless.md)・[ブラウザ](../tools/perf/results/browser.md)・[⑤-2の変更前](../tools/perf/results/browser-bake-before.md)・[変更後](../tools/perf/results/browser-bake-after.md) |
 | モデル | [制作規約](MODELS.md)・[先行制作](tasks/01-model-assets.md)・[確認ビューアー](tasks/02-model-viewer.md) |
 
-ZenNotesの関連資料は `Projects/easy-cities` の「Easy Cities 3D 高架鉄道と都市圏の設計 2026-12-25」と「Easy Cities 3D 長期ロードマップ 2026-12-26」。計画当時の記述と最新の統合状況を区別し、読んだ資料・実行した検証・未確認事項をそのまま報告する。
+ZenNotesの関連資料は「Easy Cities 3D 高架鉄道と都市圏の設計 2026-12-25」と「Easy Cities 3D 長期ロードマップ 2026-12-26」。計画当時の記述と最新の統合状況を区別し、読んだ資料・実行した検証・未確認事項をそのまま報告する。
