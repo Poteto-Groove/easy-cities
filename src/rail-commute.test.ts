@@ -277,6 +277,7 @@ describe("経路の選択", () => {
     expect([...taken.values()]).toEqual([100, 100]);
   });
 
+  // 総当たりは重く、ほかのテストと並ぶと標準の5秒を超える。
   test("候補の選び方が総当たりと一致し、満員の職場と区間を除いても同じになる", () => {
     let found = 0;
     let transfers = 0;
@@ -394,7 +395,7 @@ describe("経路の選択", () => {
     }
     expect(found).toBeGreaterThan(1000);
     expect(transfers).toBeGreaterThan(300);
-  });
+  }, 30_000);
 });
 
 describe("定員", () => {

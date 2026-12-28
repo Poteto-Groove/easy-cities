@@ -15,7 +15,17 @@ const cube = new T.BoxGeometry(),
   pine = new T.ConeGeometry(0.59, 1, 7);
 const dummy = new T.Object3D(),
   tint = new T.Color();
-class Batch {
+/** 色の文字列から変換した値。部品の色は種類が限られるため、使い回す。 */
+const paints = new Map<string, readonly [number, number, number]>();
+function paint(color: string) {
+  const known = paints.get(color);
+  if (known) return known;
+  const { r, g, b } = tint.set(color);
+  const made = [r, g, b] as const;
+  paints.set(color, made);
+  return made;
+}
+export class Batch {
   rows: Parameters<Box>[] = [];
   add: Box = (...args) => {
     this.rows.push(args);
@@ -26,15 +36,37 @@ class Batch {
   ) {}
   bake(group: T.Group, material: T.Material = this.material) {
     if (!this.rows.length) return;
-    const mesh = new T.InstancedMesh(this.geometry, material, this.rows.length);
+    const count = this.rows.length;
+    const matrices = new Float32Array(count * 16);
+    const colors = new Float32Array(count * 3);
     this.rows.forEach(([x, y, z, w, h, d, c, a = 0, b = 0], i) => {
-      dummy.position.set(x, y, z);
-      dummy.scale.set(w, h, d);
-      dummy.rotation.set(0, a, b, "YXZ");
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-      mesh.setColorAt(i, tint.set(c));
+      if (a || b) {
+        dummy.position.set(x, y, z);
+        dummy.scale.set(w, h, d);
+        dummy.rotation.set(0, a, b, "YXZ");
+        dummy.updateMatrix();
+        dummy.matrix.toArray(matrices, i * 16);
+      } else {
+        // 大半の部品は回転しない。行列の0でない所だけを書く。
+        const at = i * 16;
+        matrices[at] = w;
+        matrices[at + 5] = h;
+        matrices[at + 10] = d;
+        matrices[at + 12] = x;
+        matrices[at + 13] = y;
+        matrices[at + 14] = z;
+        matrices[at + 15] = 1;
+      }
+      const [red, green, blue] = paint(c);
+      colors[i * 3] = red;
+      colors[i * 3 + 1] = green;
+      colors[i * 3 + 2] = blue;
     });
+    // 個数を渡して作ると、全部の部品に仮の行列が書き込まれる。0個で作り、値を入れてから個数を決める。
+    const mesh = new T.InstancedMesh(this.geometry, material, 0);
+    mesh.instanceMatrix = new T.InstancedBufferAttribute(matrices, 16);
+    mesh.instanceColor = new T.InstancedBufferAttribute(colors, 3);
+    mesh.count = count;
     mesh.castShadow = mesh.receiveShadow = true;
     group.add(mesh);
     this.rows = [];

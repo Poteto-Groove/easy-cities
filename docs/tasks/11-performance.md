@@ -2,7 +2,7 @@
 
 [開発計画](../ROADMAP.md) ｜ [実行経路](../ARCHITECTURE.md) ｜ [④-4 増発・減便](10-rail-service.md)
 
-**⑤-1A（描画なし）は統合済み（PR #15）。⑤-1B（ブラウザ）は実装済み・レビュー待ち（2026-12-28、`feat/perf-browser`）。** 手順と都市は [tools/perf](../../tools/perf/README.md)、数値は[描画なし](../../tools/perf/results/headless.md)と[ブラウザ](../../tools/perf/results/browser.md)、読み取れることと⑤-2の方針は[末尾](#⑤-1b-の結果)を参照。
+**⑤-1A（描画なし、PR #15）と⑤-1B（ブラウザ、PR #16）は統合済み。⑤-2（描画データの作成の高速化）は実装済み・計測前（2026-12-28、`perf/batch-bake`）。** 手順と都市は [tools/perf](../../tools/perf/README.md)、数値は[描画なし](../../tools/perf/results/headless.md)と[ブラウザ](../../tools/perf/results/browser.md)、読み取れることと⑤-2の方針は[末尾](#⑤-1b-の結果)を参照。
 
 設計基準は④-4統合版 `7db5b35`。Claude は着手時に統合先との差分を確認し、計測方法と変更予定を提示する。Codex が再現性と結果をレビューする。
 
