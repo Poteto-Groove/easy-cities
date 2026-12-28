@@ -105,7 +105,7 @@ export function settle(saved: string): string {
   return saveCity(city);
 }
 
-/** 道路建設の計測に使う空き地。⑤-1B で始点から終点まで道路を引く。 */
+/** 道路建設の計測に使う空き地。ブラウザの計測で、始点から終点まで道路を引く。 */
 export function roadStrip(n: number): { from: RailPoint; to: RailPoint } {
   const at = Math.floor(n / 32) * 8;
   return { from: { x: at + 1, z: at + 4 }, to: { x: at + 7, z: at + 4 } };

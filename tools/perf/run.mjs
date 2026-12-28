@@ -23,6 +23,11 @@ if (child) {
 } else main();
 
 function main() {
+  // 測っている間に変わらないよう、使った版は始める前に控える。
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  // 結果の表そのものは測る処理に影響しないため、除いて調べる。
+  const changed = git("status", "--porcelain", "--", "src", "tools/perf", ":!tools/perf/results");
+  const revision = `${git("rev-parse", "HEAD")}${changed ? "（src か tools/perf に未コミットの変更あり）" : ""}`;
   const vite = join(root, "node_modules/vite/bin/vite.js");
   execFileSync(process.execPath, [vite, "build", "--config", join(here, "vite.config.ts")], {
     cwd: root,
@@ -49,15 +54,13 @@ function main() {
     mkdirSync(resolve(cities), { recursive: true });
     for (const { id, saved } of results) writeFileSync(join(resolve(cities), `${id}.json`), saved);
   }
-  const report = markdown(results);
+  const report = markdown(results, revision);
   const out = option("--out");
   if (out) writeFileSync(resolve(out), report);
   else process.stdout.write(report);
 }
 
-function markdown(results) {
-  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
-  const changed = git("status", "--porcelain", "--", "src");
+function markdown(results, revision) {
   const ms = (value) => (value === null ? "—" : value < 0.1 ? value.toFixed(3) : value.toFixed(1));
   const int = (value) => value.toLocaleString("ja-JP");
   const table = (head, rows) =>
@@ -98,10 +101,7 @@ function markdown(results) {
       ["項目", "値"],
       [
         ["計測日時", new Date().toISOString()],
-        [
-          "コミット",
-          `${git("rev-parse", "HEAD")}${changed ? "（src に未コミットの変更あり）" : ""}`,
-        ],
+        ["コミット", revision],
         ["OS", `${os.version()} ${os.release()}`],
         ["CPU", `${os.cpus()[0].model.trim()}（${os.cpus().length}スレッド）`],
         ["メモリ", `${Math.round(os.totalmem() / 1024 ** 3)}GB`],
