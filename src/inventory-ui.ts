@@ -1,0 +1,131 @@
+import type { City } from "./city";
+import {
+  NO_EFFECT,
+  NO_REPORT,
+  targetAt,
+  viewBusiness,
+  viewCity,
+  type StockRow,
+  type StockSource,
+  type StockTarget,
+} from "./inventory-view";
+import { PICK_HEIGHT, pickCell } from "./pick";
+import type { World } from "./world";
+
+type Host = {
+  world: World;
+  city: () => City;
+  toast: (text: string) => void;
+  modal: (title: string, body: string) => void;
+  closeModal: () => void;
+};
+const el = (id: string) => document.getElementById(id) as HTMLElement;
+const fmt = (n: number) => n.toLocaleString("ja-JP");
+const list = (rows: readonly (readonly [string, string, string?])[]) =>
+  `<dl class="stock-list">${rows
+    .map(
+      ([label, value, hint]) =>
+        `<div><dt>${label}</dt><dd>${value}</dd>${hint ? `<dd class="stock-hint">${hint}</dd>` : ""}</div>`,
+    )
+    .join("")}</dl>`;
+/** 理由と対策は、当てはまる個数があるときだけ添える。 */
+const counts = (rows: readonly StockRow[]) =>
+  rows.map(
+    ({ label, amount, hint }) => [label, `${fmt(amount)}個`, amount ? hint : undefined] as const,
+  );
+const LOCKED =
+  '<p class="stock-alert">在庫データを読めないため、在庫の計算を止めています。街はそのまま遊べます。</p>';
+
+/** 工場と商店の確認欄、都市統計の在庫の欄、読めない在庫データの作り直し。 */
+export function createInventoryUi({ world, city, toast, modal, closeModal }: Host) {
+  const panel = el("stock");
+  const body = el("stock-body");
+  let target: StockTarget | null = null;
+  let shown = "";
+
+  const source = (): StockSource => {
+    const { engine, stockReport } = city();
+    return { map: engine.state.map, inventory: engine.inventory, report: stockReport };
+  };
+  function close() {
+    target = null;
+    panel.hidden = true;
+  }
+  /** 月が進んだか在庫を作り直したあとに、表示を更新する。なくなった事業所なら閉じる。 */
+  function refresh() {
+    if (!target) return;
+    const view = viewBusiness(source(), target);
+    if (!view) return close();
+    const { name, stock, last } = view;
+    el("stock-title").textContent = name;
+    const html = !stock
+      ? `${LOCKED}<button id="stock-rebuild">在庫を作り直す</button>`
+      : `${list([["在庫", `${fmt(stock.amount)} / ${fmt(stock.storage)}個`]])}
+        <h3>前月の結果${last ? `（${last.month}）` : ""}</h3>
+        ${
+          last
+            ? list([["稼働率", `${last.rate}%`, last.note], ...counts(last.rows)])
+            : `<p>${NO_REPORT}</p>`
+        }`;
+    // 中のボタンのフォーカスを失わないよう、変わったときだけ書き直す。
+    if (html !== shown || panel.hidden) body.innerHTML = shown = html;
+    if (!stock) el("stock-rebuild").onclick = () => rebuild(closeModal);
+    panel.hidden = false;
+  }
+
+  /** 都市統計に入れる在庫の欄。表示したら bindSummary を呼ぶ。 */
+  function summary(): string {
+    const view = viewCity(source());
+    if (!view)
+      return `<h3>日用品の在庫</h3>${LOCKED}<button id="stock-rebuild-city">在庫を作り直す</button>`;
+    const { factories, fullFactories, shops, emptyShops, last } = view;
+    return `<h3>日用品の在庫</h3><p>${NO_EFFECT}</p>
+      ${list([
+        ["満庫の工場", `${fmt(fullFactories)} / ${fmt(factories)}か所`],
+        ["在庫が空の商店", `${fmt(emptyShops)} / ${fmt(shops)}か所`],
+      ])}
+      <p>前月の結果${last ? `（${last.month}）` : ""}</p>
+      ${last ? list(counts(last.rows)) : `<p>${NO_REPORT}</p>`}`;
+  }
+  function bindSummary(back: () => void) {
+    const button = document.getElementById("stock-rebuild-city");
+    if (button) button.onclick = () => rebuild(back);
+  }
+
+  /** 失うデータを示し、確かめてから作り直す。それまでは何も変えない。 */
+  function rebuild(back: () => void) {
+    modal(
+      "在庫を作り直しますか？",
+      `<p>今の街にある商店は開業時と同じ在庫、工場は空の倉庫から始めます。次の月次更新から在庫が動きます。建物、人口、資金は変わりません。</p>
+      <p>読めなかった在庫データは、次の保存で消えます。自動保存と、ページを閉じるときの保存でも消えます。元には戻せません。</p>
+      <button id="ok">作り直す</button> <button id="back">戻る</button>`,
+    );
+    el("back").onclick = back;
+    el("back").focus();
+    el("ok").onclick = () => {
+      city().rebuildInventory();
+      closeModal();
+      // 番号が付いたので、開いていた確認欄は同じ場所を選び直す。
+      if (target) target = targetAt(source(), target.x, target.z);
+      if (target) refresh();
+      else close();
+      toast("在庫を作り直しました。次の月次更新から動きます");
+    };
+  }
+
+  el("stock-close").onclick = close;
+  return {
+    close,
+    refresh,
+    summary,
+    bindSummary,
+    /** 工場か商店なら開き、ほかの場所なら閉じる。 */
+    click(x: number, y: number) {
+      const { map } = city().engine.state;
+      const at = pickCell(map, world.point(x, y, PICK_HEIGHT), world.point(x, y));
+      target = targetAt(source(), at.x, at.z);
+      if (target) refresh();
+      else close();
+    },
+  };
+}

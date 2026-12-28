@@ -2,7 +2,7 @@
 
 [長期ロードマップ](../LONG_TERM_ROADMAP.md) ｜ [通勤](04-commuting.md) ｜ [実装構成](../ARCHITECTURE.md)
 
-2026-12-26 設計、2026-12-29 に現行コードと照合して数値を確定。**未実装。** 実装は Claude Duet、設計・確認・ブラウザ検証は Claude Code、レビューは Codex CLI。実装の手順と範囲は[指示書](07-inventory-brief.md)にまとめる。
+2026-12-26 設計、2026-12-29 に現行コードと照合して数値を確定。計算と保存（⑥-1A）は統合済み。画面（⑥-1B）は実装済みで、ブラウザでの確認と統合を待つ。実装は Claude Duet、設計・確認・ブラウザ検証は Claude Code、レビューは Codex CLI。実装の手順と範囲は[指示書](07-inventory-brief.md)にまとめる。
 
 ## 合意した範囲
 

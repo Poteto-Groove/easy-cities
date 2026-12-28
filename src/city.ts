@@ -258,6 +258,16 @@ export class City {
     return this.engine.inventory === null;
   }
 
+  /**
+   * 読めなかった在庫データを捨て、今の地図から作り直して更新を再開する。
+   * 元のデータは、次の保存で上書きされて消える。
+   */
+  rebuildInventory(): void {
+    if (!this.inventoryLocked) return;
+    this.engine.inventory = createInventory(this.engine.state.map);
+    this.foreignInventory = undefined;
+  }
+
   /** 下書きを今の都市で検証し、成り立つときだけ建設費を払って反映する。 */
   buildRail(draft: RailDraft, quoted: number): RailRefusal | null {
     const { engine } = this;

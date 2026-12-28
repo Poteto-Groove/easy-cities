@@ -297,7 +297,8 @@ em {
 #palette small {
   margin-top: 3px;
 }
-#rail {
+#rail,
+#stock {
   position: fixed;
   left: 22px;
   top: 112px;
@@ -311,6 +312,48 @@ em {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+}
+#stock {
+  width: 256px;
+}
+#stock h2 {
+  margin: 0 32px 8px 0;
+  font-size: 17px;
+}
+#stock h3 {
+  margin: 12px 0 2px;
+  font-size: 13px;
+}
+#stock p {
+  margin: 4px 0;
+}
+#stock-close {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+}
+#stock-rebuild {
+  background: #e8f1f5;
+  margin-top: 6px;
+}
+.stock-list {
+  margin: 0;
+}
+.stock-list div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
+  padding: 3px 0;
+}
+.stock-list dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.stock-list .stock-hint {
+  flex-basis: 100%;
+  color: #577081;
+  font-size: 12px;
 }
 #rail h2,
 #rail p {
@@ -341,7 +384,8 @@ em {
   color: #577081;
   font-size: 12px;
 }
-.rail-alert {
+.rail-alert,
+.stock-alert {
   background: #ffebe6;
   color: #a5352b;
   border-radius: 9px;
@@ -707,10 +751,14 @@ hr {
   #mapkey {
     top: 120px;
   }
-  #rail {
+  #rail,
+  #stock {
     left: 8px;
     top: 116px;
     width: min(292px, 70vw);
     max-height: 42vh;
+  }
+  #stock {
+    width: min(256px, 70vw);
   }
 }
