@@ -703,6 +703,27 @@ describe("保存と移行", () => {
     expect(store.read().inventory).toEqual(stale);
   });
 
+  test("次の番号が上限なら読み込み、超えたら元のデータを残して在庫を止める", () => {
+    const store = stubStorage();
+    village().save();
+    const saved = store.read();
+    const limit = 2 ** 50;
+    store.write({ ...saved, inventory: { ...saved.inventory, nextId: limit } });
+    const city = reload();
+    expect(ledger(city).nextId).toBe(limit);
+    build(city, "commercial", 12, 19);
+    expect(stockAt(ledger(city), 12, 19)).toBe(100);
+    city.save();
+    const { inventory: over } = store.read();
+    expect(over.nextId).toBe(limit + 1);
+    const stopped = reload();
+    expect(stopped.inventoryLocked).toBe(true);
+    build(stopped, "commercial", 13, 19);
+    stopped.tick();
+    stopped.save();
+    expect(store.read().inventory).toEqual(over);
+  });
+
   test("知らない版は元のまま書き戻し、街は続けて遊べる", () => {
     const store = stubStorage();
     const city = new City(true, "small");
