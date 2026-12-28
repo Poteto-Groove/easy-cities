@@ -43,6 +43,8 @@ const SAVE_KEY = "easy-cities-3d-v2";
 const BACKUP_KEY = "easy-cities-3d-v2-unreadable";
 /** 保存先にある、読めなかったデータ。退避するまで、どの都市も上書きしない。 */
 let unreadable: string | null = null;
+/** 保存領域そのものを読めなかったか。都市があるかもしれないため、読み直せるまで保存を止める。 */
+let accessFailed = false;
 export const LEVELS = [0, 1200, 5000, 15000] as const;
 /** 路線を確定できない理由。cost は見積もりの変化、money は資金不足。 */
 export type RailRefusal =
@@ -358,22 +360,28 @@ export class City {
     return unreadable;
   }
 
-  /** 以前に退避したデータがあるか。次の退避で置き換わる。 */
+  /** 元のデータを守るために保存を止めているか。 */
+  static get saveBlocked(): boolean {
+    return unreadable !== null || accessFailed;
+  }
+
+  /** 以前に退避したデータがあるか。次の退避で置き換わる。確かめられなければ、あるとみなす。 */
   static get hasBackup(): boolean {
     try {
       return localStorage.getItem(BACKUP_KEY) !== null;
     } catch {
-      return false;
+      return true;
     }
   }
 
   /** 読めなかったデータを退避して、保存を再開する。退避できなければ止めたままにする。 */
   static setAside(): boolean {
     try {
-      // 読み込んだ後に別のタブが書き換えていることもあるため、今の内容を残す。
-      const raw = localStorage.getItem(SAVE_KEY);
+      // 読み込んだ後に別のタブが書き換えていれば今の内容を、消えていれば手元の分を残す。
+      const raw = localStorage.getItem(SAVE_KEY) ?? unreadable;
       if (raw !== null) localStorage.setItem(BACKUP_KEY, raw);
       unreadable = null;
+      accessFailed = false;
       return true;
     } catch {
       return false;
@@ -381,7 +389,7 @@ export class City {
   }
 
   save(): boolean {
-    if (unreadable !== null) return false;
+    if (City.saveBlocked) return false;
     const { tax, budget, autoStreets, level, achievements, history } = this;
     const { state, inventory } = this.engine;
     try {
@@ -410,18 +418,21 @@ export class City {
     }
   }
 
-  /** 保存した都市を開く。null のとき、データがないのか読めないのかは unreadable で分かる。 */
+  /** 保存した都市を開く。null のとき、データがないのか読めないのかは saveBlocked で分かる。 */
   static load(): City | null {
-    unreadable = null;
+    let raw: string | null;
     try {
-      const raw = localStorage.getItem(SAVE_KEY);
-      if (!raw) return null;
-      const city = City.restore(raw);
-      if (!city) unreadable = raw;
-      return city;
+      raw = localStorage.getItem(SAVE_KEY);
+      accessFailed = false;
     } catch {
+      accessFailed = true;
       return null;
     }
+    // 読めなかったデータが保存先から消えていても、手元の分を退避するまで保護を続ける。
+    if (raw === null) return null;
+    const city = City.restore(raw);
+    unreadable = city ? null : raw;
+    return city;
   }
 
   private static restore(raw: string): City | null {

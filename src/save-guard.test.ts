@@ -4,12 +4,18 @@ import { City } from "./city";
 const KEY = "easy-cities-3d-v2";
 const BACKUP = "easy-cities-3d-v2-unreadable";
 
-/** 保存先の代わり。full を true にすると、空き容量がないときと同じく書き込みを拒む。 */
+/**
+ * 保存先の代わり。full は空き容量がないときと同じく書き込みを、
+ * locked は保存領域を使えないときと同じく読み取りを拒む。
+ */
 function stubStorage(initial: Record<string, string> = {}) {
   const items = new Map(Object.entries(initial));
-  const storage = { items, full: false };
+  const storage = { items, full: false, locked: false };
   vi.stubGlobal("localStorage", {
-    getItem: (key: string) => items.get(key) ?? null,
+    getItem: (key: string) => {
+      if (storage.locked) throw new Error("SecurityError");
+      return items.get(key) ?? null;
+    },
     setItem: (key: string, value: string) => {
       if (storage.full) throw new Error("QuotaExceededError");
       items.set(key, value);
@@ -20,8 +26,6 @@ function stubStorage(initial: Record<string, string> = {}) {
 
 function savedCity(): string {
   const { items } = stubStorage();
-  // 保護の状態はページごとに1つなので、前のテストの分を空の保存先で戻す。
-  City.load();
   new City(true, "small").save();
   return items.get(KEY) ?? "";
 }
@@ -29,6 +33,9 @@ function savedCity(): string {
 describe("読めないセーブの保護", () => {
   beforeEach(() => {
     vi.spyOn(console, "log").mockImplementation(() => {});
+    // 保護の状態はページごとに1つなので、前のテストの分を解く。
+    stubStorage();
+    City.setAside();
   });
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -42,6 +49,7 @@ describe("読めないセーブの保護", () => {
       ["途中で切れたJSON", good.slice(0, -20)],
       ["JSONではない文字", "都市"],
       ["null", "null"],
+      ["空の文字列", ""],
       ["知らないサイズ", JSON.stringify({ ...data, size: "huge" })],
       ["地図がない", JSON.stringify({ ...data, state: undefined })],
       ["範囲外の税率", JSON.stringify({ ...data, tax: 99 })],
@@ -50,6 +58,7 @@ describe("読めないセーブの保護", () => {
       const { items } = stubStorage({ [KEY]: raw });
       expect(City.load(), name).toBeNull();
       expect(City.unreadable, name).toBe(raw);
+      expect(City.saveBlocked, name).toBe(true);
       const city = new City(true, "small");
       expect(city.save(), name).toBe(false);
       for (let i = 0; i < 3; i++) city.tick();
@@ -101,6 +110,55 @@ describe("読めないセーブの保護", () => {
     expect([...storage.items]).toEqual([
       [KEY, "壊れた"],
       [BACKUP, "前回の分"],
+    ]);
+  });
+
+  test("保存領域を読めなかったときは、あるかもしれない都市を上書きしない", () => {
+    const good = savedCity();
+    const storage = stubStorage({ [KEY]: good });
+    storage.locked = true;
+    expect(City.load()).toBeNull();
+    expect([City.saveBlocked, City.unreadable]).toEqual([true, null]);
+    expect(City.setAside()).toBe(false);
+    storage.locked = false;
+    expect(new City(true, "small").save()).toBe(false);
+    expect(storage.items.get(KEY)).toBe(good);
+    // 読み直せれば、元の都市を開いて保存を再開する。
+    expect(City.load()?.save()).toBe(true);
+    expect(City.saveBlocked).toBe(false);
+  });
+
+  test("読めないデータを見つけた後は、読み直しに失敗しても保護を続ける", () => {
+    const storage = stubStorage({ [KEY]: "壊れた" });
+    City.load();
+    storage.locked = true;
+    expect(City.load()).toBeNull();
+    storage.locked = false;
+    expect(City.unreadable).toBe("壊れた");
+    expect(new City(true, "small").save()).toBe(false);
+    expect(storage.items.get(KEY)).toBe("壊れた");
+  });
+
+  test("元のデータが保存先から消えていても、手元の分を残してから再開する", () => {
+    const { items } = stubStorage({ [KEY]: "壊れた" });
+    City.load();
+    items.clear();
+    expect(City.load()).toBeNull();
+    expect(City.unreadable).toBe("壊れた");
+    expect(City.setAside()).toBe(true);
+    expect([...items]).toEqual([[BACKUP, "壊れた"]]);
+    expect(new City(true, "small").save()).toBe(true);
+  });
+
+  test("退避した後の保存だけに失敗しても、元のデータは退避先に残る", () => {
+    const storage = stubStorage({ [KEY]: "壊れた" });
+    City.load();
+    expect(City.setAside()).toBe(true);
+    storage.full = true;
+    expect(new City(true, "small").save()).toBe(false);
+    expect([...storage.items]).toEqual([
+      [KEY, "壊れた"],
+      [BACKUP, "壊れた"],
     ]);
   });
 
