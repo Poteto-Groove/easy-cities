@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { City } from "./city";
 import { planCommute, type CommuteFlow } from "./commute";
-import { INVENTORY_MODEL, POPULATION_TABLE, RAIL_MODEL, TileType as T } from "./constants";
+import {
+  DISASTER_BALANCE,
+  INVENTORY_MODEL,
+  POPULATION_TABLE,
+  RAIL_MODEL,
+  TileType as T,
+} from "./constants";
 import {
   businessSpec,
   closeBusiness,
@@ -53,6 +59,10 @@ function ledger(city: City): Inventory {
 function reported(city: City): MonthReport {
   if (!city.stockReport) throw new Error("月報がありません");
   return city.stockReport;
+}
+function reportedAfterTick(city: City): MonthReport {
+  city.tick();
+  return reported(city);
 }
 function build(city: City, mode: "commercial" | "industrial" | "demolish", x: number, z: number) {
   city.engine.state.buildMode = mode;
@@ -464,6 +474,45 @@ describe("都市への反映", () => {
       expect(row?.discarded).toBe(100 - (row?.sold ?? 0));
       expect(row?.closing).toBe(0);
     }
+  });
+
+  test("燃え続けて焼失した店と工場の在庫を、その月の廃棄に入れて台帳から消す", () => {
+    const city = village();
+    const { state } = city.engine;
+    build(city, "commercial", 12, 19);
+    build(city, "industrial", 14, 19);
+    build(city, "commercial", 16, 19); // 燃えない店
+    state.settings.disastersEnabled = true;
+    // 店が売り切れる前の、2か月目に焼失する強さ。
+    const { destroyThreshold, growAmount } = DISASTER_BALANCE.fire;
+    for (const x of [12, 14]) state.fireMap[19][x] = destroyThreshold - 2 * growAmount;
+    vi.spyOn(Math, "random").mockReturnValue(0.99);
+    const people = residents(state.map);
+    const before = reportedAfterTick(city);
+    checkBooks(before, people);
+    expect([state.map[19][12], state.map[19][14]]).toEqual([T.COMMERCIAL_L1, T.INDUSTRIAL_L1]);
+    const burnt = reportedAfterTick(city);
+    checkBooks(burnt, people);
+    expect([state.map[19][12], state.map[19][14]]).toEqual([T.EMPTY, T.EMPTY]);
+    expect(state.lastReport.disaster).toBe(2 * DISASTER_BALANCE.disasterDamageCost);
+    for (const business of [1, 2]) {
+      const row = burnt.rows.get(business);
+      if (!row) throw new Error(`焼失した月の記録がありません ${business}`);
+      expect(row.opening).toBe(before.rows.get(business)?.closing);
+      expect(row.discarded).toBeGreaterThan(0);
+      expect(row.discarded).toBe(row.opening + row.produced - row.sold);
+      expect(row.closing).toBe(0);
+    }
+    expect(burnt.rows.get(2)?.produced).toBeGreaterThan(0);
+    expect([...ledger(city).businesses.keys()]).toEqual([3]);
+    expect([...ledger(city).at.keys()]).toEqual([id(16, 19)]);
+
+    // 翌月の記録に、焼けた店と工場、廃棄した在庫を持ち越さない。
+    const next = reportedAfterTick(city);
+    checkBooks(next, people);
+    expect([...next.rows.keys()]).toEqual([3]);
+    expect(next.totals.discarded).toBe(0);
+    expect(next.totals.opening).toBe(burnt.totals.closing);
   });
 
   test("月次処理でも、川の対岸の道路へは歩いて渡らない", () => {
