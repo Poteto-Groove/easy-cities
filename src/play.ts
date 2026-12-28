@@ -248,6 +248,9 @@ function blockedText(): string | null {
     ? "ブラウザの保存領域を読めず、保存を止めています。「保存から再開」で読み直せます"
     : "前の街を守るため、自動保存を止めています。「今すぐ保存」から再開できます";
 }
+/** 都市メニューの、保存についての説明。 */
+const saveNote = () =>
+  `${blockedText() ?? "このブラウザに自動保存します。新しい都市を開始すると現行版の保存データを上書きします。旧3D版の都市は別枠に残ります"}。`;
 /** 読めないセーブを上書きする前に、元のデータの扱いを選んでもらう。閉じても保護は続く。 */
 function rescue() {
   modal(
@@ -294,7 +297,7 @@ function menu() {
   modal(
     state().gameOver ? "破産しました" : "都市メニュー",
     `
- <p>${blockedText() ?? "このブラウザに自動保存します。新しい都市を開始すると現行版の保存データを上書きします。旧3D版の都市は別枠に残ります"}。</p>
+ <p id="save-note">${saveNote()}</p>
  <button id="save">今すぐ保存</button> <button id="load">保存から再開</button>
  <h3>新しい都市</h3><select id="size"><option value="small">小 64 × 64</option><option value="medium" selected>中 128 × 128</option><option value="large">大 256 × 256</option></select>
  <p><button id="starter">初期都市から</button> <button id="empty">更地から</button></p>
@@ -325,7 +328,10 @@ function menu() {
       railNotice();
     }
     else if (City.unreadable !== null) rescue();
-    else toast(blockedText() ?? "読み込めるデータがありません");
+    else {
+      el("save-note").textContent = saveNote();
+      toast(blockedText() ?? "読み込めるデータがありません");
+    }
   };
   for (const key of ["starter", "empty"])
     el(key).onclick = () => {

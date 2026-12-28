@@ -119,6 +119,8 @@ describe("読めないセーブの保護", () => {
     storage.locked = true;
     expect(City.load()).toBeNull();
     expect([City.saveBlocked, City.unreadable]).toEqual([true, null]);
+    // 退避先も確かめられないため、置き換わるおそれがあると知らせる。
+    expect(City.hasBackup).toBe(true);
     expect(City.setAside()).toBe(false);
     storage.locked = false;
     expect(new City(true, "small").save()).toBe(false);
@@ -126,6 +128,17 @@ describe("読めないセーブの保護", () => {
     // 読み直せれば、元の都市を開いて保存を再開する。
     expect(City.load()?.save()).toBe(true);
     expect(City.saveBlocked).toBe(false);
+  });
+
+  test("読み直して保存がないと分かれば、保存を再開する", () => {
+    const storage = stubStorage();
+    storage.locked = true;
+    expect(City.load()).toBeNull();
+    expect(City.saveBlocked).toBe(true);
+    storage.locked = false;
+    expect(City.load()).toBeNull();
+    expect(City.saveBlocked).toBe(false);
+    expect(new City(true, "small").save()).toBe(true);
   });
 
   test("読めないデータを見つけた後は、読み直しに失敗しても保護を続ける", () => {
