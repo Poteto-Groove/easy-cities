@@ -216,12 +216,14 @@ export class GameEngine {
 
   // 建設処理
   // 描画と同じ行優先順で敷地を復元し、隣接する同種施設を区別する。
+  // 跡地に火や病気を残すと、更地に被害費がかかり、次に建てた物にも及ぶため一緒に消す。
   private clearLot(x: number, y: number): void {
-    const { map, gridSize } = this.state;
+    const { map, fireMap, diseaseMap, gridSize } = this.state;
     const type = map[y][x];
     const size = BUILDING_SIZES[type];
     if (!size || (size.width === 1 && size.height === 1)) {
       map[y][x] = TileType.EMPTY;
+      fireMap[y][x] = diseaseMap[y][x] = 0;
       if (this.inventory) closeBusiness(this.inventory, x, y);
       return;
     }
@@ -233,8 +235,10 @@ export class GameEngine {
         for (let j = z; j < z + size.height; j++) {
           for (let i = col; i < col + size.width; i++) {
             if (map[j]?.[i] !== type) continue;
-            if (hit) map[j][i] = TileType.EMPTY;
-            else covered.add(j * gridSize + i);
+            if (hit) {
+              map[j][i] = TileType.EMPTY;
+              fireMap[j][i] = diseaseMap[j][i] = 0;
+            } else covered.add(j * gridSize + i);
           }
         }
         if (hit) {
@@ -1481,6 +1485,29 @@ export class GameEngine {
     // は廃止した。
   }
 
+  private burnable(x: number, y: number): boolean {
+    const tile = this.state.map[y]?.[x] ?? TileType.EMPTY;
+    return tile !== TileType.EMPTY && !isRoad(tile);
+  }
+
+  /**
+   * 燃えているマスを上限まで集め、道路や空き地の火と、上限を超える火を消す。
+   * 以前の版では対象と上限がなかったため、セーブを読み込んだときにも呼ぶ。
+   */
+  trimFires(): { x: number; y: number }[] {
+    const { fireMap } = this.state;
+    const burning: { x: number; y: number }[] = [];
+    for (let y = 0; y < this.gridSize; y++) {
+      for (let x = 0; x < this.gridSize; x++) {
+        if (fireMap[y][x] <= 0) continue;
+        if (this.burnable(x, y) && burning.length < DISASTER_BALANCE.fire.maxBurning)
+          burning.push({ x, y });
+        else fireMap[y][x] = 0;
+      }
+    }
+    return burning;
+  }
+
   private updateFires(): void {
     const fb = DISASTER_BALANCE.fire;
     // 難易度に応じた火災発生率を調整
@@ -1489,77 +1516,67 @@ export class GameEngine {
     // 掛けると速度2倍で発生率4倍になってしまっていた。
     const fireChance = fb.baseChance * this.disasterRateMultiplier;
     const sampleRate = Math.max(1, Math.floor(this.gridSize / 64));
+    const { map, fireMap } = this.state;
+    // 同時に燃える数を街全体で抑え、続けて燃え移っても大きな被害にしない。
+    const burning = this.trimFires();
+    const ignite = (x: number, y: number, level: number) => {
+      if (burning.length >= fb.maxBurning || fireMap[y][x] > 0) return;
+      fireMap[y][x] = level;
+      burning.push({ x, y });
+    };
 
     for (let y = 0; y < this.gridSize; y += sampleRate) {
       for (let x = 0; x < this.gridSize; x += sampleRate) {
-        if (this.state.map[y][x] !== TileType.EMPTY && this.rng() < fireChance) {
-          this.state.fireMap[y][x] = Math.min(10, this.state.fireMap[y][x] + fb.igniteAmount);
-        }
+        if (this.burnable(x, y) && this.rng() < fireChance) ignite(x, y, fb.igniteAmount);
       }
     }
 
-    // 火災の波及（アクティブな火災のみ処理）
-    const newFireMap = this.state.fireMap.map((row) => [...row]);
-    for (let y = 0; y < this.gridSize; y++) {
-      for (let x = 0; x < this.gridSize; x++) {
-        if (this.state.fireMap[y][x] > 0) {
-          // 隣接タイルに波及
-          const dirs = [
-            [1, 0],
-            [-1, 0],
-            [0, 1],
-            [0, -1],
-          ];
-          dirs.forEach(([dx, dy]) => {
-            const nx = x + dx;
-            const ny = y + dy;
-            if (nx >= 0 && ny >= 0 && nx < this.gridSize && ny < this.gridSize) {
-              if (this.state.map[ny][nx] !== TileType.EMPTY && this.rng() < fb.spreadChance) {
-                newFireMap[ny][nx] = Math.min(10, newFireMap[ny][nx] + fb.spreadAmount);
-              }
-            }
-          });
+    // 今月燃え移った火は、来月から強まる。
+    const active = burning.slice();
+    for (const { x, y } of active) {
+      // 同じ施設の別のマスが先に焼け落ちた。
+      if (fireMap[y][x] <= 0) continue;
+      for (const [nx, ny] of [
+        [x + 1, y],
+        [x - 1, y],
+        [x, y + 1],
+        [x, y - 1],
+      ]) {
+        if (this.burnable(nx, ny) && this.rng() < fb.spreadChance) ignite(nx, ny, fb.spreadAmount);
+      }
 
-          // 消防署による消火（範囲と成功率を向上）
-          // searchRadius はチェビシェフ距離（±searchRadius の正方形範囲）。
-          let fireExtinguished = false;
-          for (let yy = -fb.searchRadius; yy <= fb.searchRadius; yy++) {
-            if (fireExtinguished) break;
-            for (let xx = -fb.searchRadius; xx <= fb.searchRadius; xx++) {
-              const nx = x + xx;
-              const ny = y + yy;
-              if (nx >= 0 && ny >= 0 && nx < this.gridSize && ny < this.gridSize) {
-                if (this.state.map[ny][nx] === TileType.FIRE_STATION) {
-                  if (this.rng() < fb.extinguishSuccessRate) fireExtinguished = true;
-                  break;
-                }
-              }
-            }
-          }
+      if (this.nearFireStation(x, y) && this.rng() < fb.extinguishSuccessRate) {
+        fireMap[y][x] = 0;
+        continue;
+      }
+      fireMap[y][x] = Math.min(10, fireMap[y][x] + fb.growAmount);
 
-          if (fireExtinguished) {
-            newFireMap[y][x] = Math.max(0, newFireMap[y][x] - fb.extinguishAmount);
-          } else {
-            newFireMap[y][x] = Math.max(0, newFireMap[y][x] - fb.decayAmount);
-          }
-
-          // 火災が蔓延したら建物を破壊
-          if (newFireMap[y][x] >= fb.destroyThreshold) {
-            // 駅が焼失する場合は駅ブーストの lookup table を無効化する（build/demolish と
-            // 同様。ここで invalidate しないと、消えた駅の成長ブーストが boostMap に
-            // 残り続けてしまう）。
-            if (this.state.map[y][x] === TileType.STATION) {
-              this.boostMap = null;
-            }
-            this.clearLot(x, y);
-            // Step2リバランス: その場での money 減算をやめ、月次台帳に積算する
-            // （monthlyUpdate() の収支適用時に一括反映されるため決定論的・追跡可能になる）。
-            this.disasterDamage += DISASTER_BALANCE.disasterDamageCost;
-          }
+      // 火災が蔓延したら建物を破壊
+      if (fireMap[y][x] >= fb.destroyThreshold) {
+        // 駅が焼失する場合は駅ブーストの lookup table を無効化する（build/demolish と
+        // 同様。ここで invalidate しないと、消えた駅の成長ブーストが boostMap に
+        // 残り続けてしまう）。
+        if (map[y][x] === TileType.STATION) {
+          this.boostMap = null;
         }
+        this.clearLot(x, y);
+        // Step2リバランス: その場での money 減算をやめ、月次台帳に積算する
+        // （monthlyUpdate() の収支適用時に一括反映されるため決定論的・追跡可能になる）。
+        this.disasterDamage += DISASTER_BALANCE.disasterDamageCost;
       }
     }
-    this.state.fireMap = newFireMap;
+  }
+
+  /** 消防署の範囲はチェビシェフ距離（±searchRadius の正方形）。 */
+  private nearFireStation(x: number, y: number): boolean {
+    const { searchRadius } = DISASTER_BALANCE.fire;
+    return this.state.map
+      .slice(Math.max(0, y - searchRadius), y + searchRadius + 1)
+      .some((row) =>
+        row
+          .slice(Math.max(0, x - searchRadius), x + searchRadius + 1)
+          .includes(TileType.FIRE_STATION),
+      );
   }
 
   // ゾーンタイルを1段階降格する。各ゾーンのL1は EMPTY にする
@@ -1572,8 +1589,7 @@ export class GameEngine {
       tile === TileType.INDUSTRIAL_L1 ||
       tile === TileType.OFFICE_L1
     ) {
-      this.state.map[y][x] = TileType.EMPTY;
-      if (this.inventory) closeBusiness(this.inventory, x, y);
+      this.clearLot(x, y);
     } else if (isZone(tile)) {
       this.state.map[y][x] = tile - 1;
     }

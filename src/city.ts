@@ -407,6 +407,7 @@ export class City {
         return null;
       const city = new City(false, size);
       city.engine.state = state;
+      city.engine.trimFires();
       city.engine.updateInfrastructure();
       if (report && typeof report === "object") {
         const numbers = report as Record<string, unknown>;
