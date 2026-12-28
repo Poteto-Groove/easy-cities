@@ -2,6 +2,7 @@
 import * as T from "three";
 import { City } from "../../../src/city";
 import { isRoad } from "../../../src/constants";
+import { setService } from "../../../src/rail";
 import {
   createFixture,
   crowdedLine,
@@ -60,6 +61,10 @@ const theWorld = () => need(probe.world, "画面");
 const last = <V>(list: readonly V[]) => list[list.length - 1];
 
 export const seed = (saved: string) => localStorage.setItem(SAVE_KEY, saved);
+
+const checkSaved = () => {
+  if (probe.unsaved) throw new Error("自動保存に失敗しました");
+};
 
 /** 都市メニューの「保存から再開」で、同じ状態に戻す。 */
 async function reopen(saved: string, paused = true): Promise<Entry[]> {
@@ -125,6 +130,7 @@ async function month(saved: string, random: () => () => number, saves: boolean):
   if (theCity().engine.state.month !== before + 1 || times(entries, "tick") !== 1)
     throw new Error("1か月だけ進んでいません");
   if (times(entries, "save") !== Number(saves)) throw new Error("自動保存の月が違います");
+  checkSaved();
   find('[data-speed="0"]').click();
   return monthParts(entries);
 }
@@ -149,6 +155,7 @@ async function year(saved: string, speed: number, expected: string) {
   if (state.month !== start + MONTHS || state.gameOver) throw new Error("12か月進んでいません");
   if (outcome(theCity()) !== expected)
     throw new Error(`${speed}倍速の12か月後が、描画なしの結果と違います`);
+  checkSaved();
   find('[data-speed="0"]').click();
   await nextFrame();
   return gaps;
@@ -263,20 +270,27 @@ async function road(saved: string): Promise<Sample> {
 }
 
 /** 路線を選び、運行設定を開き、候補を替え、増発を確定する。 */
-async function service(saved: string, index: number, commuters: number): Promise<Sample> {
+async function service(saved: string, index: number, commuters: number[]): Promise<Sample> {
   await reopen(saved);
   find('[data-tool="0"]').click();
   find("#rail-open").click();
   need(document.querySelectorAll<HTMLElement>("#rail-lines button")[index], "路線").click();
   await nextFrame();
   await nextFrame();
-  const opened = await press("#rail-service");
-  const most = await press('[data-service="2"]');
-  await press('[data-service="1"]');
-  for (const { entries } of [opened, most])
-    if (times(entries, "commute@city") !== 1) throw new Error("試算の回数が違います");
+  /** 押すと試算が1回走り、その人数が描画なしの結果と同じになることを確かめる。 */
+  const attempt = async (selector: string, level: number) => {
+    probe.tried = null;
+    const result = await press(selector);
+    if (times(result.entries, "commute@city") !== 1) throw new Error("試算の回数が違います");
+    if (probe.tried !== commuters[level])
+      throw new Error(`試算の通勤者：期待 ${commuters[level]}、実際 ${probe.tried}`);
+    return result;
+  };
+  const opened = await attempt("#rail-service", 1);
+  const most = await attempt('[data-service="2"]', 2);
+  await attempt('[data-service="1"]', 1);
   const done = await press("#service-ok");
-  if (times(done.entries, "setService") !== 1 || theCity().commute().commuters !== commuters)
+  if (times(done.entries, "setService") !== 1 || theCity().commute().commuters !== commuters[1])
     throw new Error("増発の結果が、描画なしの結果と違います");
   find("#rail-close, #rail-cancel").click();
   return {
@@ -350,6 +364,8 @@ export function prepare(id: string) {
   );
   const { saved } = createFixture(spec);
   const start = openCity(saved);
+  const { rail } = start.engine;
+  const crowded = crowdedLine(rail, (changed) => start.commute(changed));
   return {
     id,
     saved,
@@ -357,8 +373,11 @@ export function prepare(id: string) {
     expected: outcome(play(saved, (city: City) => city.tick())),
     start: outcome(start),
     facts: facts(start),
-    crowded: crowdedLine(start.engine.rail, (rail) => start.commute(rail)),
-    lines: start.engine.rail.lines.map((line) => line.id),
+    crowded: crowded && {
+      index: rail.lines.findIndex((line) => line.id === crowded.line),
+      // 並びは運行規模の順。標準、1段階の増発、2段階の増発。
+      commuters: [...crowded.commuters, start.commute(setService(rail, crowded.line, 2)).commuters],
+    },
   };
 }
 
@@ -387,10 +406,7 @@ export async function measureCity(
   };
   await add("月替わり（通常月）", () => month(saved, monthStream, false));
   await add("月替わり（保存月）", () => month(eve.saved, eve.resume, true));
-  if (crowded)
-    await add("運行設定", () =>
-      service(saved, city.lines.indexOf(crowded.line), crowded.commuters[1]),
-    );
+  if (crowded) await add("運行設定", () => service(saved, crowded.index, crowded.commuters));
   await add("道路の建設", () => road(saved));
   await reopen(saved);
   await add("通勤レイヤー", layer);

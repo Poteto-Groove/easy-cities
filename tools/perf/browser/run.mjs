@@ -18,6 +18,12 @@ const at = process.argv.indexOf("--out");
 const out = at < 0 ? null : (process.argv[at + 1] ?? null);
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
 
+// 測っている間に変わらないよう、使った版は始める前に控える。
+const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+// 結果の表そのものは測る処理に影響しないため、除いて調べる。
+const changed = git("status", "--porcelain", "--", "src", "tools/perf", ":!tools/perf/results");
+const revision = `${git("rev-parse", "HEAD")}${changed ? "（src か tools/perf に未コミットの変更あり）" : ""}`;
+
 execFileSync(
   process.execPath,
   [join(root, "node_modules/vite/bin/vite.js"), "build", "--config", join(here, "vite.config.ts")],
@@ -86,7 +92,6 @@ function finish(code, text) {
 }
 
 function markdown(list) {
-  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
   const ms = (value) => (value === null ? "—" : value < 0.1 ? value.toFixed(3) : value.toFixed(1));
   const int = (value) => value.toLocaleString("ja-JP");
   const table = (head, rows, left = 1) =>
@@ -103,10 +108,7 @@ function markdown(list) {
       ["項目", "値"],
       [
         ["計測日時", new Date().toISOString()],
-        [
-          "コミット",
-          `${git("rev-parse", "HEAD")}${git("status", "--porcelain", "--", "src") ? "（src に未コミットの変更あり）" : ""}`,
-        ],
+        ["コミット", revision],
         ["OS", `${os.version()} ${os.release()}`],
         ["CPU", `${os.cpus()[0].model.trim()}（${os.cpus().length}スレッド）`],
         ["メモリ", `${Math.round(os.totalmem() / 1024 ** 3)}GB`],

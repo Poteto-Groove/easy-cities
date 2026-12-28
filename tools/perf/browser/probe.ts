@@ -13,7 +13,11 @@ export const probe: {
   random: RNG | null;
   /** 画面の時計を進める速さ（ms／コマ）。月替わりを待つ時間を短くする。 */
   skip: number;
-} = { city: null, world: null, random: null, skip: 0 };
+  /** ゲームは保存に失敗しても続くため、失敗した回数を数えておく。 */
+  unsaved: number;
+  /** 最後の試算で通勤できた人数。 */
+  tried: number | null;
+} = { city: null, world: null, random: null, skip: 0, unsaved: 0, tried: null };
 
 /** 元の処理を run として渡し、その前後に手を加える。 */
 function around(
@@ -39,7 +43,21 @@ export function install(): void {
   wrap(World.prototype, "draw", "draw");
   wrap(Traffic.prototype, "rebuild", "traffic");
   wrap(City.prototype, "save", "save");
+  around(City.prototype, "save", (run) => {
+    const done = run();
+    if (done !== true) probe.unsaved++;
+    return done;
+  });
   wrap(City.prototype, "tryService", "tryService");
+  around(City.prototype, "tryService", (run) => {
+    const trial = run();
+    const commute: unknown =
+      typeof trial === "object" && trial ? Reflect.get(trial, "commute") : null;
+    const count: unknown =
+      typeof commute === "object" && commute ? Reflect.get(commute, "commuters") : null;
+    probe.tried = typeof count === "number" ? count : null;
+    return trial;
+  });
   wrap(City.prototype, "setService", "setService");
   wrap(Storage.prototype, "setItem", "setItem");
   wrap(Storage.prototype, "getItem", "getItem");
