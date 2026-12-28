@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import os from "node:os";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readHashes, verify } from "./known.ts";
 
 // ゲームの開発サーバー（5173）と別のアドレスにし、普段のセーブに触れない。
 const PORT = 5199;
@@ -23,6 +24,8 @@ execFileSync(
   { cwd: root, stdio: ["ignore", "ignore", "inherit"] },
 );
 
+// 都市が違えば比較にならないため、照合値がなければ計測も始めない。
+const known = readHashes(readFileSync(join(here, "../results/headless.md"), "utf8"));
 const results = [];
 const origin = `http://127.0.0.1:${PORT}`;
 const server = createServer((request, response) => {
@@ -60,6 +63,11 @@ server.listen(PORT, "127.0.0.1", () => console.log(`${origin}/ をブラウザ�
 
 function receive(path, data) {
   if (path === "/result") {
+    try {
+      verify(known, data);
+    } catch (error) {
+      return finish(1, `失敗：${error.message}`);
+    }
     results.push(data);
     console.log(`${data.id} 完了`);
   } else if (path === "/error") finish(1, `失敗：${data}`);
@@ -85,8 +93,6 @@ function markdown(list) {
     [head, head.map((name, i) => (i < left || name === "備考" ? "---" : "---:")), ...rows]
       .map((cells) => `| ${cells.join(" | ")} |`)
       .join("\n");
-  const known = readFileSync(join(here, "../results/headless.md"), "utf8");
-  const match = (hash) => (known.includes(hash.slice(0, 16)) ? "一致" : "**不一致**");
   const { environment: env, plan } = list[0];
   const parts = [
     "# ⑤-1B ブラウザの計測結果",
@@ -113,16 +119,10 @@ function markdown(list) {
       2,
     ),
     "## 都市の照合",
-    "開始時と12か月後の都市を、[描画なしの計測](headless.md)の照合値と比べた。12か月後は、4倍速と等速の両方で同じになったものだけを載せる。",
+    "開始時と12か月後の都市を、[描画なしの計測](headless.md)の照合値と、都市と時点の組で比べた。12か月後は、4倍速と等速の両方で確かめる。1つでも違えば計測が失敗し、この表は作られない。",
     table(
       ["都市", "人口", "路線", "開始時", "12か月後"],
-      list.map((r) => [
-        r.id,
-        int(r.facts.population),
-        r.facts.lines,
-        match(r.startHash),
-        match(r.endHash),
-      ]),
+      list.map((r) => [r.id, int(r.facts.population), r.facts.lines, "一致", "一致"]),
     ),
     "## 所要時間（ms）",
   ];

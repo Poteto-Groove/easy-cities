@@ -4,7 +4,7 @@ import { mulberry32, type RNG } from "../../../src/rng";
 import { Traffic } from "../../../src/traffic";
 import { World } from "../../../src/world";
 import { MONTH_SEED, withRandom } from "../cities";
-import { log, timed, type Entry } from "./log";
+import { timed } from "./log";
 
 export const probe: {
   city: City | null;
@@ -79,16 +79,3 @@ export function install(): void {
 const nativeFrame = window.requestAnimationFrame.bind(window);
 export const nextFrame = () =>
   new Promise<number>((resolve) => nativeFrame(() => resolve(performance.now())));
-
-/** 指定した名前の合計時間。 */
-export const total = (entries: readonly Entry[], name: string) =>
-  entries.reduce((sum, entry) => sum + (entry.name === name ? entry.ms : 0), 0);
-export const times = (entries: readonly Entry[], name: string) =>
-  entries.filter((entry) => entry.name === name).length;
-
-/** これまでの記録を消し、run の間の記録だけを返す。 */
-export async function record(run: () => Promise<void>): Promise<Entry[]> {
-  log.length = 0;
-  await run();
-  return [...log];
-}

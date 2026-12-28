@@ -12,8 +12,17 @@ import {
   roadStrip,
 } from "../cities";
 import { digest, play, saveMonthEve, summarize, type Row } from "../measure";
-import type { Entry } from "./log";
-import { monthStream, nextFrame, probe, record, times, total } from "./probe";
+import {
+  monthParts,
+  reaction,
+  REBUILD_NOTES,
+  rebuildParts,
+  times,
+  total,
+  type Sample,
+} from "./breakdown";
+import { record, type Entry } from "./log";
+import { monthStream, nextFrame, probe } from "./probe";
 
 const SAVE_KEY = "easy-cities-3d-v2";
 const MONTHS = 12;
@@ -68,26 +77,24 @@ async function reopen(saved: string, paused = true): Promise<Entry[]> {
   return entries;
 }
 
-/** 操作の直前から、反映後の描画を終えた次のコマまで。 */
+/** 操作して、結果を反映したコマの次のコマまで記録する。 */
 async function act(run: () => void) {
-  let handler = 0;
-  let shown = 0;
+  let start = 0;
+  let handled = 0;
   const entries = await record(async () => {
-    const start = performance.now();
+    start = performance.now();
     run();
-    handler = performance.now() - start;
+    handled = performance.now();
     await nextFrame();
-    shown = (await nextFrame()) - start;
+    await nextFrame();
   });
-  // 操作の中で走る処理は入れ子なので、draw だけが操作の後にある。
-  return { entries, handler, shown, draw: total(entries, "draw") };
+  return { entries, handler: handled - start, ...reaction(entries, start, handled) };
 }
 const press = (selector: string) => {
   const button = find(selector);
   return act(() => button.click());
 };
 
-type Sample = Record<string, number>;
 async function collect(plan: Plan, once: () => Promise<Sample>): Promise<Sample[]> {
   const list: Sample[] = [];
   for (let i = 0; i < 1 + plan.warmups + plan.samples; i++) list.push(await once());
@@ -104,69 +111,22 @@ const table = ([first, ...rest]: Sample[], notes: Record<string, string> = {}): 
     ),
   );
 
-const REBUILD_NOTES = { "建物・地形の走査ほか": "上の4つを除いた残り" };
-function rebuildParts(entries: readonly Entry[]): Sample {
-  const all = total(entries, "rebuild");
-  const parts = {
-    "　　通勤計算（画面用）": total(entries, "commute@world"),
-    "　　交通": total(entries, "traffic"),
-    "　　線路": total(entries, "rails"),
-    "　　描画データの作成": total(entries, "bake"),
-  };
-  // 測り方が壊れて0になったまま、結果を残さない。
-  if (
-    times(entries, "rebuild") !== 1 ||
-    times(entries, "commute@world") !== 1 ||
-    !times(entries, "bake")
-  )
-    throw new Error("rebuild の内訳を測れていません");
-  const rest = all - Object.values(parts).reduce((a, b) => a + b, 0);
-  return { "　World.rebuild()": all, ...parts, "　　建物・地形の走査ほか": rest };
-}
-
-/** 月替わりのあったコマの内訳。frame はゲームの1コマ全体。 */
-function monthOf(entries: readonly Entry[], stopped: number): Sample {
-  const tick = need(
-    entries.find((e) => e.name === "tick"),
-    "月次処理",
-  );
-  const frame = need(
-    entries.find(
-      (e) => e.name === "frame" && e.start <= tick.start && e.start + e.ms >= tick.start,
-    ),
-    "月替わりのコマ",
-  );
-  const inside = entries.filter((e) => e.start >= frame.start && e.start < frame.start + frame.ms);
-  const saved = total(inside, "save");
-  const parts = total(inside, "tick") + total(inside, "rebuild") + total(inside, "draw") + saved;
-  return {
-    月替わりの停止: stopped - frame.start,
-    "　月次処理": total(inside, "tick"),
-    "　　通勤計算（月次用）": total(inside, "commute@city"),
-    ...rebuildParts(inside),
-    ...(saved ? { "　自動保存": saved, "　　ブラウザへの書込": total(inside, "setItem") } : {}),
-    "　描画命令": total(inside, "draw"),
-    "　HUDほか": frame.ms - parts,
-  };
-}
-
 async function month(saved: string, random: () => () => number, saves: boolean): Promise<Sample> {
   await reopen(saved, false);
   const { month: before } = theCity().engine.state;
   probe.random = random();
-  let stopped = 0;
   const entries = await record(async () => {
     probe.skip = 240;
-    while (theCity().engine.state.month === before) stopped = await nextFrame();
+    while (theCity().engine.state.month === before) await nextFrame();
     probe.skip = 0;
-    stopped = await nextFrame();
+    await nextFrame();
   });
   probe.random = null;
   if (theCity().engine.state.month !== before + 1 || times(entries, "tick") !== 1)
     throw new Error("1か月だけ進んでいません");
   if (times(entries, "save") !== Number(saves)) throw new Error("自動保存の月が違います");
   find('[data-speed="0"]').click();
-  return monthOf(entries, stopped);
+  return monthParts(entries);
 }
 
 /** ゲームの時計のまま12か月進める。都市が⑤-1Aと同じになることも確かめる。 */
