@@ -721,7 +721,9 @@ function build(a: Cell, b: Cell, t: number, confirmed = false) {
           : "空いている土地を選んでください",
     );
 }
-let drag: { x: number; y: number; a: Cell; mode: string; still: boolean } | undefined;
+let drag:
+  | { id: number; x: number; y: number; a: Cell; mode: string; still: boolean }
+  | undefined;
 function clearPreview() {
   world.preview.visible = false;
   world.route.count = 0;
@@ -744,19 +746,29 @@ function pinch({ from, to, spread, turn }: Pinch) {
   world.center.add(p.sub(world.point(to.x, to.y)));
   world.view();
 }
+/** 1本目の指で始めた建設や移動を、確定させずにやめる。 */
+function stopDrag() {
+  drag = undefined;
+  clearPreview();
+  if (railUi.open) railUi.leave();
+}
+// 片方の指が、地図の上のボタンに載ることがある。
+window.addEventListener(
+  "pointerdown",
+  (e) => {
+    if (e.pointerType !== "touch" || e.target === canvas) return;
+    fingers.outside();
+    if (fingers.active) stopDrag();
+  },
+  true,
+);
 canvas.onpointerdown = (e) => {
   canvas.setPointerCapture(e.pointerId);
-  if (e.pointerType === "touch") {
-    fingers.down(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (fingers.active) {
-      // 1本目で始めた建設や移動は、確定させずにやめる。
-      drag = undefined;
-      clearPreview();
-      if (railUi.open) railUi.leave();
-      return;
-    }
-  }
+  if (e.pointerType === "touch")
+    fingers.down(e.pointerId, { x: e.clientX, y: e.clientY }, e.isPrimary);
+  if (fingers.active) return stopDrag();
   drag = {
+    id: e.pointerId,
     x: e.clientX,
     y: e.clientY,
     a: cell(e),
@@ -767,7 +779,7 @@ canvas.onpointerdown = (e) => {
 canvas.onpointermove = (e) => {
   const moved = fingers.move(e.pointerId, { x: e.clientX, y: e.clientY });
   if (moved) pinch(moved);
-  if (fingers.active) return;
+  if (fingers.active || (drag && drag.id !== e.pointerId)) return;
   const b = cell(e);
   if (drag && drag.mode !== "build") {
     // 駅や建物を押すときの小さな手ぶれでは、地図を動かさない。
@@ -812,7 +824,7 @@ canvas.onpointermove = (e) => {
 canvas.onpointerup = (e) => {
   const pinching = fingers.active;
   fingers.up(e.pointerId);
-  if (pinching) return;
+  if (pinching || (drag && drag.id !== e.pointerId)) return;
   if (drag?.mode === "build" && type !== null && !state().gameOver) build(drag.a, cell(e), type);
   // 途中の移動が届かないこともあるため、離した位置も確かめる。
   const clicked = drag?.still && nearPress(drag, { x: e.clientX, y: e.clientY });
@@ -825,8 +837,14 @@ canvas.onpointerup = (e) => {
   drag = undefined;
   clearPreview();
 };
+// 離れた知らせの代わりに届くことがある。
+canvas.onlostpointercapture = (e) => {
+  fingers.up(e.pointerId);
+  if (drag?.id === e.pointerId) stopDrag();
+};
 canvas.onpointercancel = (e) => {
   fingers.up(e.pointerId);
+  if (drag && drag.id !== e.pointerId) return;
   drag = undefined;
   if (!railUi.open) clearPreview();
 };

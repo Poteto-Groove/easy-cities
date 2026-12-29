@@ -25,10 +25,17 @@ export function trackFingers() {
     get active() {
       return active;
     },
-    down(id: number, spot: Spot) {
+    /** first は、画面のどこにも、ほかの指が触れていないか。 */
+    down(id: number, spot: Spot, first: boolean) {
+      // 離れた知らせが届かなかった指を、数え続けない。
+      if (first) fingers.clear();
       fingers.set(id, spot);
-      if (fingers.size > 1) active = true;
+      active = !first;
       turned = 0;
+    },
+    /** 地図の外に別の指が触れた。地図の指は、離れるまで建設や選択に使わない。 */
+    outside() {
+      if (fingers.size) active = true;
     },
     move(id: number, spot: Spot): Pinch | null {
       if (!fingers.has(id)) return null;
