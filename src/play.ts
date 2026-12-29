@@ -271,6 +271,7 @@ const cloud = new CloudSync({
     loadNotice();
   },
   now: Date.now,
+  visible: () => !document.hidden,
   changed: cloudChanged,
 });
 const account = createAccountUi({
@@ -392,6 +393,8 @@ function offer(next: City, title: string, label: string, note: string) {
     if (kept !== undefined)
       el("lost").onclick = () => download(kept, "easy-cities-3d-previous.json");
     el("force").onclick = () => {
+      // 失敗した後に、残す街を選び直していることがある。
+      next.link = link();
       change();
       if (!City.saveBlocked) save();
     };

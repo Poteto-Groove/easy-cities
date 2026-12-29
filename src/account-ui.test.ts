@@ -564,3 +564,30 @@ describe("街を入れ替える確認画面", () => {
 function raise(): never {
   throw new Error("ひも付けがありません");
 }
+
+describe("見せた後で変わったとき", () => {
+  test("見比べた街と違えば、替えずに、新しい街で見比べ直す", async () => {
+    const { world, view } = await signedIn();
+    await world.elsewhere("a", town(9000));
+    await view.page.sync.refresh();
+    view.ui.offer();
+    expect(view.title()).toContain("クラウドの街が先に");
+    await world.elsewhere("a", town(9500));
+    await view.page.sync.refresh();
+    await view.click("use-device");
+    expect(view.text()).toContain("見比べている間に");
+    expect(view.text()).toContain("¥9,500");
+    expect((await world.saves("a"))[0].money).toBe(9500);
+  });
+
+  test("消す画面を開いた後で街が進んだら、消さない", async () => {
+    const { world, view } = await signedIn();
+    await account(view);
+    await view.click("delete-cloud");
+    await world.elsewhere("a", town(9000));
+    await view.page.sync.refresh();
+    await view.click("delete");
+    expect(view.text()).toContain("まだ消していません");
+    expect((await world.saves("a"))[0].money).toBe(9000);
+  });
+});

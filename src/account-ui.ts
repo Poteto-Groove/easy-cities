@@ -72,7 +72,7 @@ const previousNote = () =>
   }`;
 
 const promptKey = (prompt: Prompt) =>
-  `${prompt.kind} ${prompt.kind === "keep" ? prompt.latest.generation : prompt.generation}`;
+  `${prompt.kind} ${prompt.account} ${prompt.kind === "keep" ? prompt.latest.generation : prompt.generation}`;
 
 export function createAccountUi(host: Host) {
   const { sync, api } = host;
@@ -89,7 +89,7 @@ export function createAccountUi(host: Host) {
       `<div class="account" id="${id}" tabindex="-1">${body}<p id="account-error" role="alert"></p></div>`,
     );
     // 開いた直後の Space や Enter で、街を替えるボタンを押さない。
-    el(id).focus();
+    el(id).focus({ preventScroll: true });
     return () => host.isOpen() && document.getElementById(id) !== null;
   }
   const error = (text: string): void => {
@@ -256,8 +256,9 @@ export function createAccountUi(host: Host) {
   /** 同期が進むたびに呼ばれる。中のボタンのフォーカスを失わないよう、変わったときだけ書き直す。 */
   function refreshStatus(): void {
     const box = document.getElementById("cloud-status");
+    if (!box || !host.isOpen()) return;
     const html = statusHtml();
-    if (!box || !host.isOpen() || html === lastStatus) return;
+    if (html === lastStatus) return;
     box.innerHTML = lastStatus = html;
     bindStatus();
   }
@@ -435,6 +436,7 @@ export function createAccountUi(host: Host) {
   }
 
   function logout(): void {
+    const who = sync.me?.account ?? "";
     const alive = show(
       "ログアウトしますか？",
       `<p>この端末の街は残り、ログインしなくても遊べます。クラウドとの同期は止まります。</p>
@@ -460,8 +462,7 @@ export function createAccountUi(host: Host) {
     };
     const ids = ["logout-here", "logout-all"];
     el("logout-here").onclick = () => void act(alive, ids, () => api.logout(), finish);
-    el("logout-all").onclick = () =>
-      void act(alive, ids, () => api.logoutAll(sync.me?.account ?? ""), finish);
+    el("logout-all").onclick = () => void act(alive, ids, () => api.logoutAll(who), finish);
     el("cancel").onclick = () => void open();
   }
 
@@ -474,6 +475,8 @@ export function createAccountUi(host: Host) {
         : `まだ${what}いません。${reasonText(reason)}`;
 
   function deleteCloud(): void {
+    const { me } = sync;
+    if (!me) return void open();
     const alive = show(
       "クラウドの街を消しますか？",
       `<p>クラウドの街と履歴を、すべて消します。消した街は戻せません。この端末の街は残ります。</p>
@@ -486,13 +489,13 @@ export function createAccountUi(host: Host) {
       void act(
         alive,
         ["delete"],
-        () => sync.deleteCloud(),
+        () => sync.deleteCloud(me),
         (result) => {
           if (result.done) return void open("クラウドの街と履歴を消しました。");
           const { fault } = result;
           if (fault === "changed")
             return void open(
-              "消す前に、ほかの端末がクラウドの街を変えました。まだ消していません。",
+              "確かめている間に、クラウドの街かアカウントが変わりました。まだ消していません。",
             );
           if (fault === "signed-out" || fault === "account-changed")
             return void open(notDeleted("消して", fault));
@@ -578,14 +581,14 @@ export function createAccountUi(host: Host) {
       void act(
         alive,
         ids,
-        () => sync.chooseDevice(),
-        (done) => chosen(done, "この端末の街で続けます"),
+        () => sync.chooseDevice(prompt),
+        (done) => chosen(done, "この端末の街で続けます", prompt),
       );
     el("use-cloud").onclick = () =>
       void act(
         alive,
         ids,
-        () => sync.chooseCloud(alive),
+        () => sync.chooseCloud(alive, prompt),
         (result) => {
           if (result.done) return host.closeModal();
           const { fault, lost } = result;
@@ -597,7 +600,8 @@ export function createAccountUi(host: Host) {
       );
   }
   /** 選んだことを端末に残せたか。送れたかは、同期の表示で分かる。 */
-  function chosen(done: boolean, text: string): void {
+  function chosen(done: boolean, text: string, seen: Prompt): void {
+    if (!done && !sync.shows(seen)) return choose(swapText("changed"));
     if (!done)
       return error("この端末に保存できないため、変えませんでした。空き容量を確認してください。");
     host.closeModal();
@@ -614,7 +618,8 @@ export function createAccountUi(host: Host) {
     el("lost").onclick = () => download(lost, "easy-cities-3d-previous.json");
   }
 
-  function chooseSend({ why }: Extract<Prompt, { kind: "send" }>, note: string): void {
+  function chooseSend(prompt: Extract<Prompt, { kind: "send" }>, note: string): void {
+    const { why } = prompt;
     const deleted = why === "deleted";
     const alive = show(
       deleted ? "クラウドの街が消されています" : "この端末の街を、クラウドに送りますか？",
@@ -627,11 +632,12 @@ export function createAccountUi(host: Host) {
       void act(
         alive,
         ["use-device"],
-        () => sync.chooseDevice(),
-        (done) => chosen(done, "この端末の街で続けます"),
+        () => sync.chooseDevice(prompt),
+        (done) => chosen(done, "この端末の街で続けます", prompt),
       );
     el("later").onclick = () => {
-      if (deleted && !sync.decline())
+      if (deleted && !sync.shows(prompt)) return choose(swapText("changed"));
+      if (deleted && !sync.decline(prompt))
         return error("この端末に保存できないため、変えませんでした。空き容量を確認してください。");
       host.closeModal();
     };
@@ -655,7 +661,8 @@ export function createAccountUi(host: Host) {
       ${radio("keep-kept", !keepLatest, "前に残した街をそのままにする", "今のクラウドの街は履歴に入り、間引きで消えることがあります。")}`;
   }
   /** 確かめられないうちに街を入れ替えていた。つながったので、残す街を選んでもらう。 */
-  function chooseKeep({ latest, kept }: Extract<Prompt, { kind: "keep" }>, note: string): void {
+  function chooseKeep(prompt: Extract<Prompt, { kind: "keep" }>, note: string): void {
+    const { latest, kept } = prompt;
     const alive = show(
       "クラウドに残す街を選んでください",
       `${note && `<p class="account-alert" role="status">${note}</p>`}
@@ -669,8 +676,8 @@ export function createAccountUi(host: Host) {
       void act(
         alive,
         ["keep"],
-        () => sync.chooseKeep(keepLatest),
-        (done) => chosen(done, "残す街を決めました"),
+        () => sync.chooseKeep(keepLatest, prompt),
+        (done) => chosen(done, "残す街を決めました", prompt),
       );
     };
   }

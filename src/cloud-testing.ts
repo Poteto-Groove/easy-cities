@@ -156,6 +156,7 @@ export class Page {
   city: City;
   holds = true;
   available = true;
+  visible = true;
   replaced = 0;
   readonly api: Api;
   readonly sync: CloudSync;
@@ -175,6 +176,7 @@ export class Page {
         this.sync.cityChanged();
       },
       now: () => world.now,
+      visible: () => this.visible,
       changed: () => {},
     });
   }

@@ -25,21 +25,33 @@ export type SyncHost = {
   replace: (city: City) => void;
   /** ミリ秒。 */
   now: () => number;
+  /** 画面が見えているか。隠れている間は、変わっていない街を調べ直さない。 */
+  visible: () => boolean;
   /** 表示を更新する。 */
   changed: () => void;
 };
 
-/** 選んでもらうまで、同期を止めているもの。 */
-export type Prompt =
+/** 選んでもらうまで、同期を止めているもの。account は、そのときのアカウントの目印。 */
+export type Prompt = { account: string } &
   /**
    * 端末の街とクラウドの街のどちらで続けるか。クラウドだけが進んだ、両方が進んだ、
    * ひも付いていない街がある、別のアカウントの街がある。
    */
-  | { kind: "ahead" | "diverged" | "untied" | "other-account"; generation: number; save: Summary }
-  /** クラウドに街がない。端末の街を送るか。 */
-  | { kind: "send"; why: "deleted" | "other-account"; generation: number }
-  /** 街を入れ替えた。クラウドの2つの街の、どちらを残すか。 */
-  | { kind: "keep"; latest: Summary; kept: Summary };
+  (
+    | { kind: "ahead" | "diverged" | "untied" | "other-account"; generation: number; save: Summary }
+    /** クラウドに街がない。端末の街を送るか。 */
+    | { kind: "send"; why: "deleted" | "other-account"; generation: number }
+    /** 街を入れ替えた。クラウドの2つの街の、どちらを残すか。 */
+    | { kind: "keep"; latest: Summary; kept: Summary }
+  );
+/** 見せている選択と、今の選択が同じ街についてのものか。 */
+const subject = (prompt: Prompt | null) =>
+  prompt &&
+  JSON.stringify(
+    prompt.kind === "keep"
+      ? [prompt.account, prompt.latest.generation, prompt.kept.generation]
+      : [prompt.account, prompt.generation],
+  );
 
 /** device は、端末に保存できないとき。送った後に閉じると、届いたか分からなくなるので送らない。 */
 export type SyncReason = Reason | "device";
@@ -82,6 +94,8 @@ export class CloudSync {
   private tries = 0;
   /** 次に自動で試す時刻。 */
   private nextAt = 0;
+  /** クラウドの世代を最後に確かめた時刻。 */
+  private checkedAt = 0;
   /** 1日の上限に達した。次の日（UTC）まで送らない。 */
   private hold: { reason: Reason; until: number } | null = null;
   /** 上限に達した人。別の人に替わったら、待たない。 */
@@ -174,8 +188,20 @@ export class CloudSync {
   /** 決まった間隔で呼ばれる。時刻が来ていて、変わっていれば送る。 */
   poll(): void {
     if (this.jobs || this.prompt || !this.host.holds() || this.host.now() < this.nextAt) return;
-    if (this.phase === "unknown") void this.run(() => this.check());
+    if (this.phase === "unknown" || this.outdated) void this.run(() => this.check());
     else if (this.ready) void this.run(() => this.decide());
+  }
+
+  /** 送るものがない間も、ほかの端末が進めていないかを、ときどき確かめる。 */
+  private get outdated(): boolean {
+    const { host, me } = this;
+    return (
+      me !== null &&
+      host.visible() &&
+      host.available() &&
+      host.now() - this.checkedAt >= SYNC_INTERVAL &&
+      (!this.dirty || (me.save === null && me.generation > 0))
+    );
   }
 
   /** 画面を離れるとき。5分たっていなくても、変わっていれば送る。間に合わなければ、次に開いたときに送る。 */
@@ -211,6 +237,7 @@ export class CloudSync {
     if (me.account !== this.owner) this.hold = null;
     this.owner = me.account;
     this.me = me;
+    this.checkedAt = this.host.now();
     this.phase = "ready";
     this.expired = false;
     this.clearFailure();
@@ -280,19 +307,25 @@ export class CloudSync {
     // 前に送った街が、応答を受け取れなかっただけで届いていた。
     if (save && host.city().link?.generation !== generation) this.accept(save.hash, me);
     const { link } = host.city();
-    if (!link) {
-      if (save) this.prompt = { kind: "untied", generation, save };
-      else if (generation > 0) this.prompt = { kind: "send", why: "deleted", generation };
+    const { account } = me;
+    // ひも付けを読めなかった街は、どのアカウントのものか分からないので、自動では送らない。
+    if (!link || !link.account) {
+      if (save) this.prompt = { kind: "untied", account, generation, save };
+      else if (generation > 0) this.prompt = { kind: "send", why: "deleted", account, generation };
+      else if (link) this.prompt = { kind: "send", why: "other-account", account, generation };
       else {
         host.city().link = tie(me.account, 0);
         await this.send(leaving);
       }
     } else if (link.account !== me.account) {
       const kind = "other-account";
-      this.prompt = save ? { kind, generation, save } : { kind: "send", why: kind, generation };
+      this.prompt = save
+        ? { kind, account, generation, save }
+        : { kind: "send", why: kind, account, generation };
     } else if (link.generation !== generation) {
-      if (save) this.prompt = { kind: this.dirty ? "diverged" : "ahead", generation, save };
-      else this.prompt = { kind: "send", why: "deleted", generation };
+      if (save)
+        this.prompt = { kind: this.dirty ? "diverged" : "ahead", account, generation, save };
+      else this.prompt = { kind: "send", why: "deleted", account, generation };
     } else if (!save) {
       // 世代が進んでいれば、街を消したことを知っている端末。送ると選ばれるまで送らない。
       if (generation === 0) await this.sendFresh(leaving);
@@ -302,10 +335,11 @@ export class CloudSync {
 
   /** 街を入れ替えた後で、残してある街があるかを調べる。なければ選ぶものがないので、そのまま送る。 */
   private async askKeep(leaving: boolean): Promise<void> {
+    const { me } = this;
     const found = await this.findKept();
-    if (!found) return;
+    if (!found || !me) return;
     const { latest, kept } = found;
-    if (kept) this.prompt = { kind: "keep", latest, kept };
+    if (kept) this.prompt = { kind: "keep", account: me.account, latest, kept };
     else if (this.relink({ keep: true, replaced: false })) await this.send(leaving);
   }
 
@@ -436,17 +470,23 @@ export class CloudSync {
     // 書けなくても、端末には送る前の hash が残っている。
     city.save();
     this.clearFailure();
-    this.nextAt = this.host.now() + SYNC_INTERVAL;
+    this.checkedAt = this.host.now();
+    this.nextAt = this.checkedAt + SYNC_INTERVAL;
     return true;
   }
 
   // ---- 選んだ結果 ----
 
+  /** 画面に見せている選択が、今も同じか。見せた後で、クラウドの街かアカウントが変わることがある。 */
+  shows(seen: Prompt | null): boolean {
+    return subject(seen) === subject(this.prompt);
+  }
+
   /** 端末の街で続ける。クラウドに街があれば、印を付けて残す。送れなくても、選んだことは残る。 */
-  chooseDevice(): Promise<boolean> {
+  chooseDevice(seen = this.prompt): Promise<boolean> {
     return this.run(async () => {
       const { me, prompt } = this;
-      if (!me || !prompt || prompt.kind === "keep") return false;
+      if (!me || !prompt || prompt.kind === "keep" || !this.shows(seen)) return false;
       const city = this.host.city();
       const before = city.link;
       city.link = { ...tie(me.account, prompt.generation), keep: prompt.kind !== "send" };
@@ -461,10 +501,11 @@ export class CloudSync {
   }
 
   /** クラウドの街で続ける。端末の街は「前の街」に残し、残せなければ替えない。 */
-  chooseCloud(wanted: () => boolean): Promise<SwapResult> {
+  chooseCloud(wanted: () => boolean, seen = this.prompt): Promise<SwapResult> {
     return this.run(async () => {
       const { prompt, me } = this;
-      if (!me || !prompt || !("save" in prompt)) return { done: false, fault: "changed" };
+      if (!me || !prompt || !("save" in prompt) || !this.shows(seen))
+        return { done: false, fault: "changed" };
       const got = await this.host.api.save(me.account);
       if (this.me !== me) return { done: false, fault: "changed" };
       if (!got.ok) return { done: false, fault: await this.explain(got) };
@@ -485,9 +526,9 @@ export class CloudSync {
   }
 
   /** 入れ替えた街を送る。keepLatest なら今のクラウドの街を、そうでなければ前に残した街を残す。 */
-  chooseKeep(keepLatest: boolean): Promise<boolean> {
+  chooseKeep(keepLatest: boolean, seen = this.prompt): Promise<boolean> {
     return this.run(async () => {
-      if (this.prompt?.kind !== "keep") return false;
+      if (this.prompt?.kind !== "keep" || !this.shows(seen)) return false;
       if (!this.relink({ keep: keepLatest, replaced: false })) return false;
       this.prompt = null;
       await this.send(false);
@@ -496,9 +537,10 @@ export class CloudSync {
   }
 
   /** 端末の街を送らないことにする。次からは聞かない。別のアカウントの街なら、ひも付けを変えない。 */
-  decline(): boolean {
+  decline(seen = this.prompt): boolean {
     const { me, prompt } = this;
-    if (!me || prompt?.kind !== "send" || prompt.why !== "deleted") return false;
+    if (!me || prompt?.kind !== "send" || prompt.why !== "deleted" || !this.shows(seen))
+      return false;
     const city = this.host.city();
     const before = city.link;
     city.link = tie(me.account, prompt.generation);
@@ -521,11 +563,15 @@ export class CloudSync {
     });
   }
 
-  /** 街と履歴を消す。端末の街は残し、送ると選ばれるまで送らない。 */
-  deleteCloud(): Promise<{ done: true } | { done: false; fault: "changed" | Reason }> {
+  /** 街と履歴を消す。端末の街は残し、送ると選ばれるまで送らない。seen は、消すことを確かめたときの値。 */
+  deleteCloud(
+    seen = this.me,
+  ): Promise<{ done: true } | { done: false; fault: "changed" | Reason }> {
     return this.run(async () => {
       const { me, host } = this;
       if (!me) return { done: false, fault: "signed-out" };
+      if (me.account !== seen?.account || me.generation !== seen.generation)
+        return { done: false, fault: "changed" };
       const result = await host.api.deleteSave(me.account, me.generation);
       if (!result.ok) {
         const fault = await this.explain(result);

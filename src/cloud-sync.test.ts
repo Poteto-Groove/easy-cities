@@ -256,7 +256,8 @@ describe("送る", () => {
       page.sync.leave();
       await page.sync.settled();
     }
-    expect(line.take()).toEqual([]);
+    // 世代を確かめるだけで、送らない。
+    expect(line.take()).toEqual(["GET /me", "GET /me", "GET /me"]);
   });
 
   test("離れるときと「今すぐ同期」では、5分たっていなくても送る。離れるときは、閉じても送り続ける", async () => {
@@ -814,7 +815,7 @@ describe("クラウドの街を消したとき", () => {
     page.play(2000);
     world.wait(5 * MINUTE);
     await page.poll();
-    expect(page.sync.prompt).toEqual({ kind: "send", why: "deleted", generation: 2 });
+    expect(page.sync.prompt).toMatchObject({ kind: "send", why: "deleted", generation: 2 });
     expect(await moneys(world)).toEqual([]);
     // 送らないと決めたら、次からは聞かない。
     expect(page.sync.decline()).toBe(true);
@@ -1055,5 +1056,75 @@ describe("街の入れ替え", () => {
     expect((await moneys(world))[0]).toBe(9000);
     await page.sync.chooseDevice();
     expect(await kept(world)).toEqual([9000]);
+  });
+});
+
+describe("見せた後で変わったとき", () => {
+  test("見せた選択とクラウドの街が違えば、どちらの街にも替えない", async () => {
+    const { world, page } = await synced();
+    page.play(2000);
+    await world.elsewhere("a", town(9000));
+    await page.sync.syncNow();
+    const seen = page.sync.prompt;
+    expect(seen).toMatchObject({ kind: "diverged", save: { money: 9000 } });
+    await world.elsewhere("a", town(9500));
+    await page.sync.refresh();
+    expect(page.sync.shows(seen)).toBe(false);
+    expect(await page.sync.chooseCloud(yes, seen)).toEqual({ done: false, fault: "changed" });
+    expect(await page.sync.chooseDevice(seen)).toBe(false);
+    expect([page.money, (await moneys(world))[0]]).toEqual([2000, 9500]);
+    expect(await page.sync.chooseCloud(yes, page.sync.prompt)).toEqual({ done: true });
+  });
+
+  test("消すことを確かめた後で世代が変わったら、確かめ直していても消さない", async () => {
+    const { world, page } = await synced();
+    const seen = page.sync.me;
+    await world.elsewhere("a", town(9000));
+    await page.sync.refresh();
+    expect(await page.sync.deleteCloud(seen)).toEqual({ done: false, fault: "changed" });
+    expect((await moneys(world))[0]).toBe(9000);
+  });
+
+  test("変わっていない街でも、見えている間は5分ごとに、ほかの端末の続きを見つける", async () => {
+    const { world, line, page } = await synced();
+    await world.elsewhere("a", town(9000));
+    page.visible = false;
+    world.wait(HOUR);
+    await page.poll();
+    expect(line.take()).toEqual([]);
+    page.visible = true;
+    world.wait(MINUTE);
+    await page.poll();
+    expect(line.take()).toEqual(["GET /me"]);
+    expect(page.sync.prompt).toMatchObject({ kind: "ahead", save: { money: 9000 } });
+  });
+});
+
+describe("ひも付けが壊れているとき", () => {
+  test("街のない別のアカウントにも、選ぶまで送らない", async () => {
+    const { storage, world, line } = await synced();
+    const data = JSON.parse(storage.items.get(KEY) ?? "");
+    storage.items.set(KEY, JSON.stringify({ ...data, cloud: { ...data.cloud, sending: 1 } }));
+    await line.login("b");
+    let next = new Page(world, line);
+    await next.start();
+    expect(next.sync.prompt).toMatchObject({ kind: "send", why: "other-account" });
+    // 保存して開き直しても、忘れない。
+    next.city.save();
+    next = new Page(world, line);
+    await next.start();
+    expect(next.sync.prompt).toMatchObject({ kind: "send" });
+    expect(await world.saves("b")).toEqual([]);
+    expect(await next.sync.chooseDevice()).toBe(true);
+    expect(await world.saves("b")).toHaveLength(1);
+  });
+
+  test("途中で切れた保存を書き出すときも、ひも付けを入れない", async () => {
+    const { storage, world, line } = await synced();
+    storage.items.set(KEY, (storage.items.get(KEY) ?? "").slice(0, -1));
+    void new Page(world, line);
+    expect(City.unreadable).toContain('"cloud"');
+    expect(City.unreadableFile).not.toContain('"cloud"');
+    expect(JSON.parse(City.unreadableFile ?? "")).toMatchObject({ state: { money: 1000 } });
   });
 });

@@ -8,7 +8,7 @@ import {
   TileType as T,
   type MapSize,
 } from "./constants";
-import { digest, isObject, readLink, type CloudLink } from "./cloud-link";
+import { digest, isObject, readLink, tie, type CloudLink } from "./cloud-link";
 import { planCommute, type Commute } from "./commute";
 import { runDelivery, truckLoad } from "./delivery";
 import { GameEngine, type GameState } from "./engine";
@@ -631,7 +631,8 @@ export class City {
   /** 端末に保存した街だけに、ひも付けがある。セーブファイルと「前の街」からは読まない。 */
   private restoreLink(raw: string): void {
     const { cloud }: Record<string, unknown> = JSON.parse(raw);
-    this.link = readLink(cloud);
+    // 読めなければ、どのアカウントとも一致しない目印を付け、選ばれるまで送らない。
+    this.link = cloud === undefined ? null : (readLink(cloud) ?? tie("", 0));
     if (this.link && isObject(cloud) && isCount(cloud.savedAt)) this.savedAt = cloud.savedAt;
   }
 
@@ -642,9 +643,11 @@ export class City {
       const data: unknown = JSON.parse(unreadable);
       if (isObject(data) && "cloud" in data) return JSON.stringify({ ...data, cloud: undefined });
     } catch {
-      // 壊れたデータは、そのまま渡す。
+      // 壊れたデータは、下で文字列のまま扱う。
     }
-    return unreadable;
+    // ひも付けは、いつも最後に書く。
+    const at = unreadable.lastIndexOf(',"cloud":{"account":');
+    return at < 0 ? unreadable : `${unreadable.slice(0, at)}}`;
   }
 
   private static parse(raw: string): City | null {
