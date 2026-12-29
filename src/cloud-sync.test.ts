@@ -1131,10 +1131,34 @@ describe("街を消した後で送ると選んだのに、送れなかったと�
     line.reply = only("PUT", refuse(429, "sync-limit", { "Retry-After": "7200" }));
     expect(await page.sync.chooseDevice()).toBe(true);
     line.reply = null;
+    // 待っている間に確かめ直しても、選んだことを忘れない。
+    await page.sync.refresh();
+    expect(await moneys(world)).toEqual([]);
     world.wait(3 * HOUR);
     await page.poll();
     await page.poll();
     expect(await moneys(world)).toEqual([2000]);
+  });
+
+  test("送れないうちに別の街に入れ替えたら、新しい街は、選ぶまで送らない", async () => {
+    const { world, line, page } = await synced();
+    await page.sync.deleteCloud();
+    line.reply = only("PUT", down);
+    await page.sync.sendAgain();
+    const next = town(5000);
+    line.reply = down;
+    next.link = page.sync.linkFor(await page.sync.prepareReplace(), false);
+    line.reply = null;
+    page.city = next;
+    next.save();
+    page.sync.cityChanged();
+    await page.sync.settled();
+    world.wait(HOUR);
+    await page.poll();
+    await page.poll();
+    expect(await moneys(world)).toEqual([]);
+    expect(await page.sync.sendAgain()).toBe(true);
+    expect(await moneys(world)).toEqual([5000]);
   });
 
   test("送らないと選んだら、時間がたっても送らない", async () => {
