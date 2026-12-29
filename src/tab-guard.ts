@@ -18,7 +18,7 @@ export type TabHooks = {
   onAway: (reason: Away) => void;
 };
 export type TabEnvironment = {
-  locks: Pick<LockManager, "request">;
+  locks: Pick<LockManager, "request" | "query">;
   channel: {
     postMessage: (data: "ask" | "refuse") => void;
     onmessage: ((event: MessageEvent<unknown>) => void) | null;
@@ -72,7 +72,13 @@ export function guardTab(hooks: TabHooks, env = browser()): TabGuard {
         waiting = null;
         return new Promise<void>((resolve) => {
           release = resolve;
-          hooks.onOwn();
+          try {
+            hooks.onOwn();
+          } catch (error) {
+            // ロックは例外とともに手放される。持っているつもりで保存を続けない。
+            release = null;
+            throw error;
+          }
         });
       })
       .catch(() => {
@@ -82,11 +88,19 @@ export function guardTab(hooks: TabHooks, env = browser()): TabGuard {
       });
   };
 
+  /** 待っているタブがあれば譲る。用が済んだ後に遅れて届いた頼みで手放すと、遊べるタブがなくなる。 */
+  const answer = async () => {
+    const { pending = [] } = await locks.query();
+    if (!release || !pending.some(({ name }) => name === NAME)) return;
+    if (!hooks.handOver()) return channel.postMessage("refuse");
+    leave();
+    hooks.onAway("busy");
+  };
+
   channel.onmessage = ({ data }) => {
     if (data === "ask" && release) {
-      if (!hooks.handOver()) return channel.postMessage("refuse");
-      leave();
-      hooks.onAway("busy");
+      // 調べられなければ譲らない。相手は頼み直す。
+      answer().catch(() => {});
     } else if (data === "refuse" && waiting) {
       stopWaiting();
       hooks.onAway("refused");

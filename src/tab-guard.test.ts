@@ -35,6 +35,11 @@ function browser() {
       queue.shift()?.();
     }
   };
+  const query = async (): Promise<LockManagerSnapshot> => ({
+    held: [],
+    pending: queue.map(() => ({ name: "easy-cities-3d-tab" })),
+  });
+  const locks = { request: request as LockManager["request"], query };
   type Port = TabEnvironment["channel"] & { frozen: boolean; missed: string[] };
   const ports: Port[] = [];
   function open(handOver = () => true) {
@@ -53,14 +58,14 @@ function browser() {
     ports.push(channel);
     const guard = guardTab(
       { handOver, onOwn: () => log.push("own"), onAway: (reason) => log.push(reason) },
-      { locks: { request: request as LockManager["request"] }, channel },
+      { locks, channel },
     );
     const thaw = () => {
       channel.frozen = false;
       for (const data of channel.missed.splice(0))
         channel.onmessage?.(new MessageEvent("message", { data }));
     };
-    return { guard, log, channel, thaw };
+    return { guard, log, channel, thaw, locks };
   }
   /** 順に開いたタブ。最初のタブが遊んでいる。 */
   async function tabs(...saves: (() => boolean)[]) {
@@ -199,6 +204,40 @@ describe("保存できるタブ", () => {
     a.guard.take();
     await settle();
     expect(last(a.log)).toBe("own");
+  });
+
+  test("用が済んだ後に遅れて届いた頼みでは、譲らない", async () => {
+    const save = vi.fn(yes);
+    const both = await browser().tabs(save, yes);
+    const [a] = both;
+    a.channel.onmessage?.(new MessageEvent("message", { data: "ask" }));
+    await settle();
+    expect(save).not.toHaveBeenCalled();
+    expect(holders(both)).toEqual([true, false]);
+    expect(a.log).toEqual(["own"]);
+  });
+
+  test("続きを開く処理が失敗したら、保存せずに知らせ、ほかのタブが使える", async () => {
+    const { open } = browser();
+    const other = open();
+    const log: (Away | "own")[] = [];
+    const broken = guardTab(
+      {
+        handOver: yes,
+        onOwn: () => {
+          throw new Error("描画できません");
+        },
+        onAway: (reason) => log.push(reason),
+      },
+      { locks: other.locks, channel: { postMessage: () => {}, onmessage: null } },
+    );
+    broken.start();
+    await settle();
+    expect(log).toEqual(["failed"]);
+    expect(broken.holds()).toBe(false);
+    other.guard.start();
+    await settle();
+    expect(other.guard.holds()).toBe(true);
   });
 
   test("機能のないブラウザでは、いつでも保存できる", () => {
