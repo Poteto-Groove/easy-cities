@@ -391,6 +391,11 @@ em {
   border-radius: 9px;
   padding: 8px 10px;
 }
+.stock-note {
+  background: #eef6f7;
+  border-radius: 9px;
+  padding: 8px 10px;
+}
 #rail-lines,
 .rail-row,
 .rail-colors {

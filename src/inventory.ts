@@ -35,6 +35,11 @@ export type Inventory = {
  * 工場の在庫が足りない、工場の運搬力が足りない。
  */
 export type Shortage = "road" | "late" | "stock" | "power";
+/**
+ * 出荷の後も工場に在庫が残った理由。店までの道がない、働き手がいない、運搬力が足りない、
+ * 手配を打ち切った、店の注文を満たした。
+ */
+export type Leftover = "road" | "staff" | "power" | "late" | "met";
 
 /**
  * 1か月の1事業所の動き。
@@ -63,6 +68,10 @@ export type BusinessMonth = {
   /** 工場が出荷した個数と、個数に空いた道の時間を掛けた合計。後者から台数を求める。 */
   shipped: number;
   hauled: number;
+  /** 工場が出荷した先の店の数。後で店がなくなっても変えない。 */
+  destinations: number;
+  /** 同じ道路に接する工場を合わせた在庫が、出荷の後も残った理由。残らなければ null。 */
+  leftover: Leftover | null;
   /** 店の注文と、満たせなかった理由。満たせたら null。 */
   ordered: number;
   shortage: Shortage | null;
@@ -344,6 +353,8 @@ const blankRow = (kind: BusinessKind, opening: number, broughtIn: number): Busin
   kind,
   rate: 0,
   staffed: 0,
+  destinations: 0,
+  leftover: null,
   shortage: null,
   ...zeros(),
   opening,
