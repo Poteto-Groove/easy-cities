@@ -906,6 +906,36 @@ describe("保存と移行", () => {
     expect(reload().inventoryLocked).toBe(true);
   });
 
+  test("在庫と輸送中の合計が、遊んで届かないほど大きければ読まない", () => {
+    const store = stubStorage();
+    const city = village();
+    build(city, "commercial", 12, 19);
+    build(city, "industrial", 14, 19);
+    city.save();
+    const saved = store.read();
+    // 8は、以前になくなった工場。7個は廃止を記録中の店の在庫。
+    const load = (excess: number) => {
+      const inventory = {
+        ...saved.inventory,
+        nextId: 9,
+        opened: [],
+        factories: [2, id(14, 19), 2 ** 33],
+        shops: [1, id(12, 19), 2],
+        closedShops: [3, 0, 7],
+        transit: [8, 1, 2 ** 33 - 9 + excess],
+      };
+      store.write({ ...saved, inventory });
+      return reload();
+    };
+    expect(load(1).inventoryLocked).toBe(true);
+    const loaded = load(0);
+    expect(loaded.inventoryLocked).toBe(false);
+    const people = loaded.engine.state.population;
+    checkBooks(reportedAfterTick(loaded), people);
+    loaded.save();
+    expect(reload().inventoryLocked).toBe(false);
+  });
+
   test("版1は輸送中なしとして読み、在庫を変えない", () => {
     const store = stubStorage();
     const city = village();

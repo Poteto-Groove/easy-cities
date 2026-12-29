@@ -119,6 +119,11 @@ const VERSION = 2;
  * 遊んでいる間に超えたときも、次の読込で在庫を止め、番号が安全な整数を超える前に発番を終える。
  */
 const MAX_NEXT_ID = 2 ** 50;
+/**
+ * 読み込める在庫と輸送中の合計の上限。256マスを最大の工場で埋めても約22億個なので、遊んで届く数ではない。
+ * ここまでなら、到着で1か所に集まり、道の時間を掛けても、安全な整数に収まる。
+ */
+const MAX_GOODS = 2 ** 34;
 
 /** 用途番号から、工場か商店かと、定格の月産・月販、保管上限を求める。ほかの用途は null。 */
 export function businessSpec(
@@ -440,6 +445,8 @@ export function readInventory(raw: unknown, map: readonly (readonly number[])[])
   const kinds = new Map([...found, ...closed].map(({ id, kind }) => [id, kind]));
   const transit = version === 1 ? [] : readTransit(lists.transit, nextId, kinds);
   if (!transit) return null;
+  const goods = [...found, ...closed].reduce((sum, { stock }) => sum + stock, 0);
+  if (transit.reduce((sum, { amount }) => sum + amount, goods) > MAX_GOODS) return null;
   for (const list of [found, closed]) list.sort((a, b) => a.id - b.id);
   return {
     ...emptyInventory(n),
