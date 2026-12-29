@@ -28,6 +28,7 @@ import { deniedRiders } from "./rail-usage";
 import { createRailUi } from "./rail-ui";
 import { createInventoryUi } from "./inventory-ui";
 import { monthText } from "./inventory-view";
+import { type Pinch, trackFingers } from "./pinch";
 import { nearPress } from "./press";
 import { guardTab, type Away } from "./tab-guard";
 import { createAccountUi } from "./account-ui";
@@ -257,7 +258,7 @@ el("help").onclick = () =>
 <h3>2　街区をつくる</h3>道路や建物の周囲に住宅が自然に建ちます。求人が働き手の約8割を下回ると住宅の新築と高層化は止まり、働き口を増やすと再開します。住宅の手動指定もできます。商業・業務・工業はドラッグで区域を指定すると自動で成長します。働き手が余ったら、求人の多い業務区を試しましょう。職場が遠い場所や、通える職場が満員の場所では住宅が育ちにくくなります。右上のマップ表示から「通勤」を選んで確かめ、近くに職場を作るか、幹線でつなぎましょう。通勤者が集まる道路は混み、通うのに時間がかかります。混んだ幹線は維持費も増えます。「交通」で混雑を確かめ、途中でもつながる平行な幹線を足しましょう。
 <h3>3　暮らしを支える</h3>公共施設から発電所と浄水場を設置。道路沿いの駅を道路でつなぐとバスが走ります。住宅の近くと職場の近くに駅があると、駅ごとに200人までバスで通い、道路の混雑が減ります。あふれた人は車で通います。火災には消防署、病気には病院が役立ちます。駅が2つあれば、道路か公共施設の「鉄道路線」で駅を順に選び、高架の線路を引けます。住宅と職場がそれぞれ駅から道路8マス以内にあれば、道路がつながっていなくても通えます。同じ駅に停まる路線どうしなら、2回まで乗り換えられます。駅と駅の間は片方向に月800人まで乗れ、あふれた人は別の経路か職場を探します。混む路線は「運行設定」で増発すると、維持費は上がりますが月1,600人まで乗れます。鉄道で通う人は道路を混ませません。利用者は「鉄道路線」の一覧と「通勤」で確かめられ、路線を選ぶと、混んでいる駅間と向きが分かります。
 <h3>4　黒字を維持する</h3>上の資金欄から税率と予算を調整します。資金がマイナスになると破産です。人口15,000人で空港が解放されます。
-<hr>左ドラッグで移動・建設、右ドラッグで回転、ホイールでズーム。建設中は中ドラッグで移動。Esc で解除、Space で一時停止。1〜8 で従来のツール、9 で業務区を選択。`,
+<hr>左ドラッグで移動・建設、右ドラッグで回転、ホイールでズーム。建設中は中ドラッグで移動。スマートフォンやタブレットでは、2本の指で拡大・縮小、移動、回転ができ、建設中も使えます。Esc で解除、Space で一時停止。1〜8 で従来のツール、9 で業務区を選択。`,
   );
 /** クラウドとの同期。ログインしたことのない端末では、アカウントの画面を開くまで通信しない。 */
 const api = createApi();
@@ -720,7 +721,9 @@ function build(a: Cell, b: Cell, t: number, confirmed = false) {
           : "空いている土地を選んでください",
     );
 }
-let drag: { x: number; y: number; a: Cell; mode: string; still: boolean } | undefined;
+let drag:
+  | { id: number; x: number; y: number; a: Cell; mode: string; still: boolean }
+  | undefined;
 function clearPreview() {
   world.preview.visible = false;
   world.route.count = 0;
@@ -734,9 +737,38 @@ canvas.onwheel = (e) => {
   world.center.add(p.sub(world.point(e.clientX, e.clientY)));
   world.view();
 };
+const fingers = trackFingers();
+/** 2本の指の間の地面が、指に付いてくるように動かす。 */
+function pinch({ from, to, spread, turn }: Pinch) {
+  const p = world.point(from.x, from.y);
+  world.angle += turn;
+  zoom(1 / spread);
+  world.center.add(p.sub(world.point(to.x, to.y)));
+  world.view();
+}
+/** 1本目の指で始めた建設や移動を、確定させずにやめる。 */
+function stopDrag() {
+  drag = undefined;
+  clearPreview();
+  if (railUi.open) railUi.leave();
+}
+// 片方の指が、地図の上のボタンに載ることがある。
+window.addEventListener(
+  "pointerdown",
+  (e) => {
+    if (e.pointerType !== "touch" || e.target === canvas) return;
+    fingers.outside();
+    if (fingers.active) stopDrag();
+  },
+  true,
+);
 canvas.onpointerdown = (e) => {
   canvas.setPointerCapture(e.pointerId);
+  if (e.pointerType === "touch")
+    fingers.down(e.pointerId, { x: e.clientX, y: e.clientY }, e.isPrimary);
+  if (fingers.active) return stopDrag();
   drag = {
+    id: e.pointerId,
     x: e.clientX,
     y: e.clientY,
     a: cell(e),
@@ -745,6 +777,9 @@ canvas.onpointerdown = (e) => {
   };
 };
 canvas.onpointermove = (e) => {
+  const moved = fingers.move(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (moved) pinch(moved);
+  if (fingers.active || (drag && drag.id !== e.pointerId)) return;
   const b = cell(e);
   if (drag && drag.mode !== "build") {
     // 駅や建物を押すときの小さな手ぶれでは、地図を動かさない。
@@ -787,6 +822,9 @@ canvas.onpointermove = (e) => {
   p.material.color.set(valid(b, type) && type !== 0 ? 0x00ffa4 : 0xff473e);
 };
 canvas.onpointerup = (e) => {
+  const pinching = fingers.active;
+  fingers.up(e.pointerId);
+  if (pinching || (drag && drag.id !== e.pointerId)) return;
   if (drag?.mode === "build" && type !== null && !state().gameOver) build(drag.a, cell(e), type);
   // 途中の移動が届かないこともあるため、離した位置も確かめる。
   const clicked = drag?.still && nearPress(drag, { x: e.clientX, y: e.clientY });
@@ -799,7 +837,14 @@ canvas.onpointerup = (e) => {
   drag = undefined;
   clearPreview();
 };
-canvas.onpointercancel = () => {
+// 離れた知らせの代わりに届くことがある。
+canvas.onlostpointercapture = (e) => {
+  fingers.up(e.pointerId);
+  if (drag?.id === e.pointerId) stopDrag();
+};
+canvas.onpointercancel = (e) => {
+  fingers.up(e.pointerId);
+  if (drag && drag.id !== e.pointerId) return;
   drag = undefined;
   if (!railUi.open) clearPreview();
 };
@@ -919,6 +964,7 @@ function frame(now: number) {
     !dialog.open &&
     !awayDialog.open &&
     !drag &&
+    !fingers.active &&
     !(document.activeElement instanceof HTMLInputElement)
   )
     account.offer();
