@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { City } from "./city";
+import { TileType } from "./constants";
+import { mulberry32 } from "./rng";
 import { compareCities, fileName } from "./save-file";
 
 const KEY = "easy-cities-3d-v2";
@@ -78,6 +80,37 @@ describe("セーブファイル", () => {
     },
     30_000,
   );
+
+  test("駅、学校、警察の相乗効果がある街も、読み込んだ月から同じように育つ", () => {
+    const city = new City(false, "small");
+    const { state } = city.engine;
+    state.settings.disastersEnabled = false;
+    city.autoStreets = false;
+    state.money = 1e9;
+    const place = (kind: "station" | "school" | "police", x: number, z: number) => {
+      state.buildMode = "infrastructure";
+      state.selectedInfrastructure = kind;
+      expect(city.engine.build(x, z)).toBe(true);
+    };
+    place("station", 10, 10);
+    place("school", 14, 10);
+    place("police", 18, 10);
+    state.buildMode = "commercial";
+    for (let z = 20; z < 50; z++) for (let x = 10; x < 50; x++) city.engine.build(x, z);
+    const next = (from: City, seed: number) => {
+      // 設備のない街では店が育つ確率が低いので、乱数を小さくして育つ店を増やす。
+      const random = mulberry32(seed);
+      vi.spyOn(Math, "random").mockImplementation(() => random() / 200);
+      from.tick();
+      return from.engine.state.map;
+    };
+    next(city, 1);
+    for (let seed = 2; seed < 8; seed++) {
+      const reopened = opened(city.toFile(NOW));
+      expect(next(reopened, seed)).toEqual(next(city, seed));
+    }
+    expect(state.map.flat()).toContain(TileType.COMMERCIAL_L2);
+  });
 
   test("書き出しと読み込みでは、保存先と今の街に触れない", () => {
     const storage = stubStorage({ [KEY]: "元の街" });
