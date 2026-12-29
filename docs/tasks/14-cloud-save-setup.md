@@ -100,7 +100,7 @@ GitHub App ではなく [OAuth App](https://docs.github.com/en/apps/oauth-apps/b
 | 通知先の Webhook | 1章 |
 | 使用量を調べる API トークン（段階Aの実装が使う場合） | Cloudflare。使用量の読み取りだけを許可する |
 
-[`wrangler secret put`](https://developers.cloudflare.com/workers/configuration/secrets/) は、値を入れた時点で Worker にすぐ反映される。本番で入れ替えるときは、時間を選んで行う。
+[`wrangler secret put`](https://developers.cloudflare.com/workers/configuration/secrets/) は、値を入れた時点で Worker にすぐ反映される。**検証環境では、配信、表の適用、秘密の値のどのコマンドにも `--env dev` を付ける**（例: `npx wrangler secret put SIGNING_KEY --env dev`）。付けないと本番が対象になる。本番で入れ替えるときは、時間を選んで行う。
 
 ## 3. 検証環境で確かめること
 
