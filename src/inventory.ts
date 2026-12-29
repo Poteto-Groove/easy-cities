@@ -48,6 +48,8 @@ export type Leftover = "road" | "staff" | "power" | "late" | "met";
  */
 export type BusinessMonth = {
   kind: BusinessKind;
+  /** 計算したときに、出入りする道路があったか。なければ客も働き手も来ない。 */
+  road: boolean;
   /** 働き手の到着人数を求人で割った値。0から1。 */
   rate: number;
   /** 稼働率を反映した月の能力。工場はこれより生産が少なければ満庫。 */
@@ -252,6 +254,7 @@ export function runMonth(inventory: Inventory, site: MonthSite, received?: Recei
     const row = blankRow(kind, (received?.opening.get(id) ?? stock) - broughtIn, broughtIn);
     row.arrived = received?.arrived.get(id) ?? 0;
     row.returned = received?.returned.get(id) ?? 0;
+    row.road = road >= 0;
     rows.set(id, row);
     // 台帳と地図がずれた事業所は動かさず、在庫も変えない。保存したデータは読込時の検査で見つかる。
     if (spec?.kind !== kind || !total) continue;
@@ -384,6 +387,7 @@ const blankRow = (kind: BusinessKind, opening: number, broughtIn: number): Busin
   staffed: 0,
   destinations: 0,
   leftover: null,
+  road: false,
   shortage: null,
   ...zeros(),
   opening,

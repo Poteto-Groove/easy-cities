@@ -258,9 +258,10 @@ describe("商店の税収（満額に対して）", () => {
   const SHORT = "欠品した分だけ税が減り、店が育ちにくくなります";
   const QUIET = "客が来ないため、店は育ちません。近くに住宅を増やしましょう";
   /** 前月の結果だけを書き換えた商店。 */
-  function shown(change: Partial<BusinessMonth>) {
-    const { source, step } = example(30);
+  function shown(change: Partial<BusinessMonth>, tile: number = T.COMMERCIAL_L1) {
+    const { map, source, step } = example(30);
     step(1);
+    map[9][10] = tile;
     const target = targetAt(source, 10, 9);
     const row = source.report?.rows.get(target?.id ?? 0);
     if (!target || !row) throw new Error("商店がありません");
@@ -286,6 +287,35 @@ describe("商店の税収（満額に対して）", () => {
       percent: 100,
       note: "",
     });
+  });
+
+  test("最大レベルの店には、成長の説明を出さない", () => {
+    const short = { demand: 100, sold: 60, lackOfStock: 40 };
+    const quiet = { demand: 0, sold: 0, lackOfStaff: 0 };
+    expect(shown(short, T.COMMERCIAL_L3)?.note).toBe(SHORT);
+    expect(shown(short, T.COMMERCIAL_L4)?.note).toBe("欠品した分だけ税が減ります");
+    expect(shown(quiet, T.COMMERCIAL_L4)?.note).toBe("客が来ません。近くに住宅を増やしましょう");
+  });
+
+  test("道路のない店には、住宅ではなく道路を勧める。道路は月の計算をしたときの有無で決める", () => {
+    const { map, source, step, shop } = example(30);
+    step(1);
+    expect(shop()?.last?.tax?.note).toBe("");
+    map[10].fill(T.EMPTY, 8, 24);
+    expect(shop()?.last?.tax?.note).toBe("");
+    // 道路がなければ、通勤の流れもない。
+    source.report = closeMonth(
+      source.inventory ?? createInventory(map),
+      runMonth(source.inventory ?? createInventory(map), { map, flows: [], month: 2 }),
+    );
+    expect(shop()?.last?.tax).toEqual({
+      percent: 100,
+      note: "道路がなく、客が来ないため、店は育ちません。店の近くまで道路を通しましょう",
+    });
+    map[9][10] = T.COMMERCIAL_L4;
+    expect(shop()?.last?.tax?.note).toBe(
+      "道路がなく、客が来ません。店の近くまで道路を通しましょう",
+    );
   });
 
   test("工場と、月報のない間は出さない", () => {

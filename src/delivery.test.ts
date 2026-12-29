@@ -74,7 +74,7 @@ const heading = ({ transit }: Inventory) => {
 /** 仕様2章の3つの式。 */
 function checkBooks({ rows, totals }: MonthReport) {
   for (const row of rows.values()) {
-    const { kind: _, rate: __, shortage: ___, leftover: ____, ...counts } = row;
+    const { kind: _, rate: __, shortage: ___, leftover: ____, road: _____, ...counts } = row;
     const wrong = Object.entries(counts).filter(
       ([, value]) => !Number.isSafeInteger(value) || value < 0,
     );

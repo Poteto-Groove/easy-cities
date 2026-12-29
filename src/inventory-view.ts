@@ -1,5 +1,5 @@
 import type { CommuteSite } from "./commute";
-import { INVENTORY_MODEL } from "./constants";
+import { INVENTORY_MODEL, TileType } from "./constants";
 import { outlook, truckCount } from "./delivery";
 import {
   businessSpec,
@@ -112,11 +112,11 @@ export function viewBusiness(source: StockSource, target: StockTarget): Business
   return {
     name,
     stock: { amount: business.stock, storage: spec.storage },
-    last: report && row ? { month: monthText(report.month), ...lastMonth(row) } : null,
+    last: report && row ? { month: monthText(report.month), ...lastMonth(row, tile) } : null,
   };
 }
 
-function lastMonth(row: BusinessMonth) {
+function lastMonth(row: BusinessMonth, tile: number) {
   // 働き手がそろうまで100%と表示しない。先に丸めるのは、29%が計算の誤差で28%になるのを防ぐため。
   const rate = Math.floor(Math.round(row.rate * 1e6) / 1e4);
   if (row.kind === "factory")
@@ -134,19 +134,26 @@ function lastMonth(row: BusinessMonth) {
       { label: "販売", amount: row.sold },
       ...unmet(row),
     ],
-    tax: shopTax(row),
+    tax: shopTax(row, tile < TileType.COMMERCIAL_L4),
   };
 }
 
-/** 切り捨てるので、欠品があれば100%にならない。1個でも売れれば1%以上にする。 */
-function shopTax(row: BusinessMonth): ShopTax {
+/**
+ * 切り捨てるので、欠品があれば100%にならない。1個でも売れれば1%以上にする。
+ * 最大レベルの店はもう育たないので、canGrow を false にして成長の説明を省く。
+ */
+function shopTax(row: BusinessMonth, canGrow: boolean): ShopTax {
   // わずかに足すのは、29%が計算の誤差で28%になるのを防ぐため。
   const percent = Math.max(row.sold ? 1 : 0, Math.floor(supplyRate(row) * 100 + 1e-9));
-  if (!row.demand)
-    return { percent, note: "客が来ないため、店は育ちません。近くに住宅を増やしましょう" };
+  if (!row.demand) {
+    const cause = `${row.road ? "" : "道路がなく、"}${canGrow ? "客が来ないため、店は育ちません" : "客が来ません"}`;
+    const remedy = row.road ? "近くに住宅を増やしましょう" : "店の近くまで道路を通しましょう";
+    return { percent, note: `${cause}。${remedy}` };
+  }
+  if (!row.lackOfStock) return { percent, note: "" };
   return {
     percent,
-    note: row.lackOfStock ? "欠品した分だけ税が減り、店が育ちにくくなります" : "",
+    note: canGrow ? "欠品した分だけ税が減り、店が育ちにくくなります" : "欠品した分だけ税が減ります",
   };
 }
 
