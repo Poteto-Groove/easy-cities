@@ -3,6 +3,7 @@ import { INVENTORY_MODEL } from "./constants";
 import { outlook, truckCount } from "./delivery";
 import {
   businessSpec,
+  supplyRate,
   type BusinessKind,
   type BusinessMonth,
   type Inventory,
@@ -19,17 +20,28 @@ export type StockSource = {
   /** 在庫データを読めない間は null。 */
   inventory: Inventory | null;
   report: MonthReport | null;
+  /** 前月に欠品で減った税収（円）。分からない間は null。 */
+  lostTax?: number | null;
 };
 /** 確認欄で見ている工場か商店。在庫データを読めない間は番号がない。 */
 export type StockTarget = { x: number; z: number; id: number | null };
 /** 1行分の数。unit を省くと「個」。hint は、0でないときに添える理由と対策。 */
 export type StockRow = { label: string; amount: number; unit?: string; hint?: string };
+/** 商店の税収の、欠品がない場合に対する割合。note は、0%のときも添える説明。 */
+export type ShopTax = { percent: number; note: string };
 export type BusinessView = {
   name: string;
   /** 在庫データを読めない間は null。 */
   stock: { amount: number; storage: number } | null;
   /** 前月の結果。月報がない間と、前月の計算より後に開業した間は null。 */
-  last: { month: string; rate: number; note: string; rows: StockRow[] } | null;
+  last: {
+    month: string;
+    rate: number;
+    note: string;
+    rows: StockRow[];
+    /** 工場は null。 */
+    tax: ShopTax | null;
+  } | null;
 };
 /** 出荷しきれない理由か、注文に足りない理由。困りごとでなければ alert は false。 */
 export type DeliveryReason = { title: string; text: string; alert: boolean };
@@ -49,8 +61,8 @@ export type CityStockView = {
 };
 
 export const NO_REPORT = "次の月次更新後に表示";
-export const NO_EFFECT =
-  "売上と欠品は、まだ税収と街の成長に影響しません。トラックは道路を混ませます";
+export const SALES_EFFECT =
+  "欠品した商店は、その分だけ税が減り、育ちにくくなります。トラックは道路を混ませます";
 const NAMES: Record<BusinessKind, string> = { factory: "工場", shop: "商店" };
 const LEFTOVERS: Record<Leftover, string> = {
   road: "店までの道がない",
@@ -108,7 +120,12 @@ function lastMonth(row: BusinessMonth) {
   // 働き手がそろうまで100%と表示しない。先に丸めるのは、29%が計算の誤差で28%になるのを防ぐため。
   const rate = Math.floor(Math.round(row.rate * 1e6) / 1e4);
   if (row.kind === "factory")
-    return { rate, note: factoryNote(row), rows: [{ label: "生産", amount: row.produced }] };
+    return {
+      rate,
+      note: factoryNote(row),
+      rows: [{ label: "生産", amount: row.produced }],
+      tax: null,
+    };
   return {
     rate,
     note: "",
@@ -117,6 +134,19 @@ function lastMonth(row: BusinessMonth) {
       { label: "販売", amount: row.sold },
       ...unmet(row),
     ],
+    tax: shopTax(row),
+  };
+}
+
+/** 切り捨てるので、欠品があれば100%にならない。1個でも売れれば1%以上にする。 */
+function shopTax(row: BusinessMonth): ShopTax {
+  // わずかに足すのは、29%が計算の誤差で28%になるのを防ぐため。
+  const percent = Math.max(row.sold ? 1 : 0, Math.floor(supplyRate(row) * 100 + 1e-9));
+  if (!row.demand)
+    return { percent, note: "客が来ないため、店は育ちません。近くに住宅を増やしましょう" };
+  return {
+    percent,
+    note: row.lackOfStock ? "欠品した分だけ税が減り、店が育ちにくくなります" : "",
   };
 }
 
@@ -224,7 +254,7 @@ export function viewCityDelivery({
 }
 
 /** 都市統計に出す全市の集計。在庫データを読めない間は null。 */
-export function viewCity({ map, inventory, report }: StockSource): CityStockView | null {
+export function viewCity({ map, inventory, report, lostTax }: StockSource): CityStockView | null {
   if (!inventory) return null;
   const count = { factories: 0, fullFactories: 0, shops: 0, emptyShops: 0 };
   for (const { x, z, kind, stock } of inventory.businesses.values()) {
@@ -253,6 +283,7 @@ export function viewCity({ map, inventory, report }: StockSource): CityStockView
           amount: totals.outside,
           hint: `道路沿い${INVENTORY_MODEL.shopReach}マス以内に店がない住民の分です`,
         },
+        ...(lostTax == null ? [] : [{ label: "欠品で減った税収", amount: lostTax, unit: "円" }]),
       ],
     },
   };

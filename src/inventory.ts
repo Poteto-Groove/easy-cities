@@ -1,4 +1,5 @@
 import { roadAccess, type CommuteFlow, type CommuteSite } from "./commute";
+import type { SalesFactors } from "./engine";
 import {
   DELIVERY_MODEL,
   INVENTORY_MODEL,
@@ -329,6 +330,34 @@ export function runMonth(inventory: Inventory, site: MonthSite, received?: Recei
   });
   const { carried = 0, lost = 0 } = received ?? {};
   return { month, rows, totals: { ...zeros(), outside, carried, lost, inTransit: 0 } };
+}
+
+/** 来た客のうち、欠品せずに買えた割合。客が来ないか、働き手がいなければ1。税と店の成長に使う。 */
+export function supplyRate({
+  sold,
+  lackOfStock,
+}: Pick<BusinessMonth, "sold" | "lackOfStock">): number {
+  return lackOfStock ? sold / (sold + lackOfStock) : 1;
+}
+
+/**
+ * 今ある商店のマスごとに、税とレベルが上がる確率に掛ける倍率を求める。販売の計算の後、成長の前に呼ぶ。
+ * 客が1人も来なかった店は、税を減らさず、成長だけを止める。
+ */
+export function salesFactors(
+  { businesses, n }: Inventory,
+  { rows }: Pick<MonthReport, "rows">,
+): SalesFactors {
+  const tax = new Float64Array(n * n).fill(1);
+  const growth = new Float64Array(n * n).fill(1);
+  for (const { id, x, z, kind } of businesses.values()) {
+    const row = rows.get(id);
+    if (kind !== "shop" || !row) continue;
+    const at = z * n + x;
+    tax[at] = supplyRate(row);
+    growth[at] = row.demand ? tax[at] : 0;
+  }
+  return { tax, growth };
 }
 
 const zeros = () => ({

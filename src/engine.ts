@@ -82,6 +82,12 @@ export interface GameState {
   gameOver: boolean;
 }
 
+/**
+ * 商店の売れ行きによる倍率。マス（y * gridSize + x）ごとに、tax は税、growth はレベルが上がる確率に掛ける。
+ * 商店のほかのマスは1。
+ */
+export type SalesFactors = { tax: ArrayLike<number>; growth: ArrayLike<number> };
+
 export class GameEngine {
   // 地図から再集計できる値。セーブデータに重複して持たせない。
   employment = { workers: 0, jobs: 0, commercial: 0, industrial: 0, office: 0 };
@@ -89,6 +95,10 @@ export class GameEngine {
   canDevelop?: (x: number, y: number) => boolean;
   // 住宅の新築と高層化に掛ける倍率（y * gridSize + x）。未設定なら掛けない。
   housingFactors?: ArrayLike<number>;
+  // その月の商店の売れ行き。未設定なら掛けない。
+  salesFactors?: SalesFactors;
+  // 直近の決算で、欠品のために減った税収（政策の補正前）。表示専用で、lastReport と違い保存しない。
+  lostSalesTax = 0;
   // 撤去した細街路のマス（y * gridSize + x）。同じ場所に自動生成しない。
   readonly streetBlocks = new Set<number>();
   private _state: GameState;
@@ -606,7 +616,8 @@ export class GameEngine {
                 GROWTH_BALANCE.upgradeFactor *
                 bias *
                 localPenalty *
-                commercialGrowthMult
+                commercialGrowthMult *
+                (this.salesFactors?.growth[idx] ?? 1)
             ) {
               this.state.map[y][x]++;
             }
@@ -695,7 +706,7 @@ export class GameEngine {
     // 快適度を計算
     this.calculateComfort();
 
-    let revenue = 0;
+    let baseTax = 0;
     let maintenance = 0;
 
     // Step1リバランス: タイル単位ではなく「建物単位」で税収・維持費を計上する
@@ -704,20 +715,11 @@ export class GameEngine {
     let commercialBaseTax = 0; // 商業タイルの基礎税収（観光/ランドマークボーナスの基準）
     for (const [tile, count] of buildingCounts) {
       const tax = (TAX_REVENUE[tile] || 0) * count;
-      revenue += tax;
+      baseTax += tax;
       maintenance += (MAINTENANCE_COSTS[tile] || 0) * count;
       if (tile >= TileType.COMMERCIAL_L1 && tile <= TileType.COMMERCIAL_L4) {
         commercialBaseTax += tax;
       }
-    }
-
-    // ペナルティを税収に適用
-    revenue *= this.state.revenuePenalty;
-
-    // 教育度が高いと税収ボーナス（educationLevel >= 60 で +15%、さらに高いほどボーナス）
-    if (this.state.educationLevel >= 60) {
-      const educationBonus = 0.15 + (this.state.educationLevel - 60) * 0.0025; // 最大 +15% + (40 * 0.0025) = +16%
-      revenue *= 1 + educationBonus;
     }
 
     // Step7: 観光度/国際化度は「商業税収のみ」を押し上げる（合計で最大+100%）。
@@ -727,10 +729,23 @@ export class GameEngine {
       (this.state.tourismLevel + this.state.internationalLevel) *
         LANDMARK_EFFECTS.tourismRevenueSlope,
     );
-    revenue += commercialBaseTax * tourismMult;
-
-    // Step7: ランドマーク近接ボーナス（圏内の商業タイル税収を倍率で押し上げた分）。
-    revenue += this.calculateLandmarkCommercialBonus();
+    // rates は店のマスごとの供給率。渡さなければ、すべての店の供給率を1とした税収になる。
+    // 先に掛けず、減った分を後から引く。欠品がなければ引く額が0になり、端数まで同じ値になる。
+    const settle = (rates?: ArrayLike<number>): number => {
+      const unsold = rates ? this.calculateUnsoldTax(rates) : 0;
+      // ペナルティを税収に適用
+      let total = (baseTax - unsold) * this.state.revenuePenalty;
+      // 教育度が高いと税収ボーナス（educationLevel >= 60 で +15%、さらに高いほどボーナス）
+      if (this.state.educationLevel >= 60) {
+        const educationBonus = 0.15 + (this.state.educationLevel - 60) * 0.0025; // 最大 +15% + (40 * 0.0025) = +16%
+        total *= 1 + educationBonus;
+      }
+      total += (commercialBaseTax - unsold) * tourismMult;
+      // Step7: ランドマーク近接ボーナス（圏内の商業タイル税収を倍率で押し上げた分）。
+      return total + this.calculateLandmarkCommercialBonus(rates);
+    };
+    const revenue = settle(this.salesFactors?.tax);
+    this.lostSalesTax = settle() - revenue;
 
     // サンドボックスモードでない場合のみ維持費を適用
     // Step2リバランス: 火災/病気による被害費（disasterDamage）も収支適用時に一括で
@@ -1030,12 +1045,25 @@ export class GameEngine {
     return { securityBonus, educationBonus, medicalBonus, tripleSynergy };
   }
 
+  /** 決算のときに商業地であるマスの、欠品した割合の分の基礎税収。 */
+  private calculateUnsoldTax(rates: ArrayLike<number>): number {
+    let unsold = 0;
+    this.state.map.forEach((row, y) =>
+      row.forEach((tile, x) => {
+        if (tile >= TileType.COMMERCIAL_L1 && tile <= TileType.COMMERCIAL_L4)
+          unsold += TAX_REVENUE[tile] * (1 - rates[y * this.gridSize + x]);
+      }),
+    );
+    return unsold;
+  }
+
   // ランドマーク商業ボーナス計算
   // Step7: ランドマーク近接ボーナス。スタジアム/空港の効果半径内にある商業タイルの
   // 税収を倍率で押し上げた「増分」（(倍率-1)×タイル税収 の合計）を返す。
   // スタジアム圏内 ×1.5 / 空港圏内 ×1.8 / 両方圏内 ×2.0（上限）。
   // 旧実装はレベル別の絶対額（L4で+5000等＝基礎税収の十数倍）で壊れた収入源だった。
-  private calculateLandmarkCommercialBonus(): number {
+  // rates を渡すと、店ごとの供給率を掛けた税額から求める。
+  private calculateLandmarkCommercialBonus(rates?: ArrayLike<number>): number {
     const stadiums: { x: number; y: number }[] = [];
     const airports: { x: number; y: number }[] = [];
     for (let y = 0; y < this.gridSize; y++) {
@@ -1069,7 +1097,8 @@ export class GameEngine {
         else if (inStadium) mult = LANDMARK_EFFECTS.stadium.bonusMultiplier;
 
         if (mult > 1) {
-          bonus += (TAX_REVENUE[tile] || 0) * (mult - 1);
+          bonus +=
+            (TAX_REVENUE[tile] || 0) * (rates?.[y * this.gridSize + x] ?? 1) * (mult - 1);
         }
       }
     }

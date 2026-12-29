@@ -606,7 +606,7 @@ describe("都市への反映", () => {
     same();
   });
 
-  test("トラックの負荷を渡さなければ、在庫と配送を計算しても、乱数の使い方と街の結果が変わらない", () => {
+  test("トラックの負荷と店の売れ行きを渡さなければ、在庫と配送を計算しても、乱数の使い方と街の結果が変わらない", () => {
     const store = stubStorage();
     vi.spyOn(Math, "random").mockImplementation(mulberry32(3));
     new City(true, "small").save();
@@ -618,6 +618,7 @@ describe("都市への反映", () => {
       const { engine } = city;
       city.commute = (rail = engine.rail) =>
         planCommute({ map: engine.state.map, allowed: engine.canDevelop, rail });
+      Object.defineProperty(engine, "salesFactors", { get: () => undefined, set: () => {} });
       const random = vi.spyOn(Math, "random").mockImplementation(mulberry32(11));
       random.mockClear();
       for (let i = 0; i < 24; i++) city.tick();
