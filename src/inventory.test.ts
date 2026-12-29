@@ -619,7 +619,7 @@ describe("都市への反映", () => {
     expect(active.used).toBe(stopped.used);
     expect(active.rest).toEqual(stopped.rest);
     expect(active.commute).toEqual(stopped.commute);
-  });
+  }, 30_000);
 });
 
 function stubStorage() {

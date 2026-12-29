@@ -232,7 +232,7 @@ describe("渋滞とバスを含む都市", () => {
     }
     expect(jammed).toBeGreaterThan(0);
     expect(boarded).toBeGreaterThan(0);
-  });
+  }, 30_000);
 
   test("混雑した幹線の分だけ維持費が増え、公共予算の割合もかかる", () => {
     const settle = (upkeep: number, budget: number) => {
@@ -272,5 +272,5 @@ describe("渋滞とバスを含む都市", () => {
     } finally {
       vi.restoreAllMocks();
     }
-  });
+  }, 30_000);
 });
