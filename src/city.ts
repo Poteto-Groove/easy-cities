@@ -647,7 +647,7 @@ export class City {
     } catch {
       // 壊れたデータは、下で文字列のまま扱う。
     }
-    // ひも付けは、いつも最後に書く。
+    // ひも付けは、いつも最後に書く。見分けられなければ、街を残すことを優先して、そのまま渡す。
     const at = unreadable.lastIndexOf('"cloud":{"account":');
     return at < 0 ? unreadable : `${unreadable.slice(0, at).replace(/,$/, "")}}`;
   }
