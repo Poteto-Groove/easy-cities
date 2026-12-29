@@ -102,9 +102,6 @@ export class GameEngine {
   // monthlyUpdate() の冒頭（updateDisasters() 呼出前）でリセットし、収支適用時に一括反映する。
   // GameState には含めない（セーブデータを汚染しない派生値のため）。
   private disasterDamage = 0;
-  // Step3リバランス: 駅+学校+警察の三者シナジー成立時の商業高層化確率乗数。
-  // updateInfrastructureEffects() 内で毎月再計算する派生値（GameStateには含めない）。
-  private commercialGrowthMult = 1.0;
 
   // --- grow() 高速化用キャッシュ（GameStateには含めない: 派生値のため） ---
   private biasMap: Float64Array | null = null;
@@ -517,6 +514,10 @@ export class GameEngine {
     const demandBonus = this.demandMult(this.state.residentialDemand);
     // 求人不足で住宅需要が低い間は、住宅の自動の新築と高層化を止める（手動指定は続ける）。
     const housingOpen = this.state.residentialDemand >= DEMAND_MODEL.minHousingGrowthDemand;
+    // 駅+学校+警察の三者シナジー。保存しない値なので、読み込んだ直後も働くよう、使う前に地図から求める。
+    const commercialGrowthMult = this.calculateSynergyBonuses().tripleSynergy
+      ? SYNERGY_EFFECTS.station_school_police.commercialGrowthMult
+      : 1;
 
     for (let iter = 0; iter < iterations; iter++) {
       if (this.state.gameSpeed < 1 && this.rng() > probability) continue;
@@ -605,7 +606,7 @@ export class GameEngine {
                 GROWTH_BALANCE.upgradeFactor *
                 bias *
                 localPenalty *
-                this.commercialGrowthMult
+                commercialGrowthMult
             ) {
               this.state.map[y][x]++;
             }
@@ -805,11 +806,8 @@ export class GameEngine {
     const requiredHospital = this.requiredUnits("hospital");
 
     // シナジー成立フラグ・加算量を先に算出してから target に反映する
-    // （三者シナジーは commercialGrowthMult として grow() の商業高層化確率に使う）
+    // （三者シナジーは grow() が商業高層化確率に使う）
     const synergy = this.calculateSynergyBonuses();
-    this.commercialGrowthMult = synergy.tripleSynergy
-      ? SYNERGY_EFFECTS.station_school_police.commercialGrowthMult
-      : 1.0;
 
     const securityTarget = this.calculateLevelTarget(
       policeCount,
@@ -969,7 +967,7 @@ export class GameEngine {
   // Step3リバランス: シナジー成立判定（ブール型・ペアごとの重複加算はしない）。
   // updateInfrastructureEffects() の target 計算に加算する量を先にまとめて返す。
   // station+school+police の三者シナジーは security/education/medical には加算せず、
-  // tripleSynergy フラグとして返し、呼び出し側で commercialGrowthMult に反映する。
+  // tripleSynergy フラグとして返し、grow() で commercialGrowthMult に反映する。
   private calculateSynergyBonuses(): {
     securityBonus: number;
     educationBonus: number;
