@@ -83,6 +83,8 @@ export interface CommuteSite {
   allowed?: (x: number, z: number) => boolean;
   /** 確定済みの線路と路線。 */
   rail?: Pick<Rail, "tracks" | "lines">;
+  /** マスごとの、通勤以外で道路を通る車の台数。混雑の判定だけに使い、通勤者には数えない。 */
+  load?: ArrayLike<number>;
 }
 
 const DIRECTIONS = [
@@ -230,7 +232,7 @@ export function roadAccess({ map, allowed }: Pick<CommuteSite, "map" | "allowed"
   return { roads, roadAt, links, access };
 }
 
-export function planCommute({ map, allowed, rail }: CommuteSite): Commute {
+export function planCommute({ map, allowed, rail, load }: CommuteSite): Commute {
   const n = map.length;
   const { near, far, trunkTime, localTime, farFactor, unreachableFactor } = COMMUTE_MODEL;
   const { trunkCapacity, localCapacity, busSeats, busReach } = COMMUTE_MODEL;
@@ -601,10 +603,12 @@ export function planCommute({ map, allowed, rail }: CommuteSite): Commute {
       for (const road of touched) time[road] = limit + 1;
     }
   };
+  // 空いた道路での判定と、平均した後の判定のどちらにも、通勤以外の車を足す。
   const measure = (volume: Float64Array) =>
     Uint8Array.from(volume, (people, road) => {
       const capacity = trunk[road] ? trunkCapacity : localCapacity;
-      return people <= capacity ? 1 : people <= capacity * 2 ? 2 : 3;
+      const cars = people + (load?.[roads[road]] ?? 0);
+      return cars <= capacity ? 1 : cars <= capacity * 2 ? 2 : 3;
     });
 
   // 空いた道路で1回、その混雑を入れてもう1回流し、平均した交通量で混雑を決める。

@@ -9,12 +9,12 @@ import {
   type MapSize,
 } from "./constants";
 import { planCommute, type Commute } from "./commute";
+import { runDelivery, truckLoad } from "./delivery";
 import { GameEngine, type GameState } from "./engine";
 import {
   closeMonth,
   createInventory,
   readInventory,
-  runMonth,
   writeInventory,
   type MonthReport,
 } from "./inventory";
@@ -220,12 +220,19 @@ export class City {
     this.engine.updateInfrastructure();
     // 沿道が住宅で埋まる前に、枝道の場所を確保する。
     this.growStreets();
-    const { factors, jams, flows } = this.commute();
-    // 成長後の能力は翌月から使う。在庫の結果は、街の成長と収支に使わない。
+    // 前月に出荷したトラックの負荷を含む。決まった混雑を、今月の出荷にも使う。
+    const { factors, jams, flows, levels } = this.commute();
+    // 成長後の能力は翌月から使う。売上と欠品は、街の成長と収支に使わない。
     const { inventory, canDevelop } = this.engine;
     const stocks =
       inventory &&
-      runMonth(inventory, { map: s.map, allowed: canDevelop, flows, month: s.month });
+      runDelivery(inventory, {
+        map: s.map,
+        allowed: canDevelop,
+        flows,
+        levels,
+        month: s.month,
+      });
     this.engine.housingFactors = factors;
     this.engine.grow();
     const opening = s.money;
@@ -333,7 +340,8 @@ export class City {
   /** 現在の地図での通勤状況。都市の状態は変えない。 */
   commute(rail = this.engine.rail): Commute {
     const { state, canDevelop } = this.engine;
-    return planCommute({ map: state.map, allowed: canDevelop, rail });
+    const load = truckLoad(this.engine);
+    return planCommute({ map: state.map, allowed: canDevelop, rail, load });
   }
 
   private growStreets(): void {

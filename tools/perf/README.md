@@ -62,7 +62,7 @@ npx --no-install tsc --noEmit -p tools/perf/tsconfig.json
 | 保存               |   8.7 |   8.4 |   8.3 |  5% |
 | 復元               |  20.6 |  20.0 |  20.9 |  4% |
 
-- [掲載した結果](results/headless.md)は2回目。最速の回ではなく、`dense-256` の月次処理（通常月）が3回の真ん中だった回を選んだ。
+- [この3回から掲載した結果](results/headless-before-delivery.md)は2回目。最速の回ではなく、`dense-256` の月次処理（通常月）が3回の真ん中だった回を選んだ。
 - 小さい都市は差が大きく、`dense-64` の月次処理は34%、`dense-128` の通勤計算は34%だった。
 - 開始前と各回の直後のCPU使用率は、おおむね5〜18%だった。目安の「10%未満で安定」は満たしていない。
 - 他のアプリが動きCPU使用率が45〜65%だったときは、同じ処理が492msまで延びた。
@@ -111,6 +111,7 @@ node tools/perf/browser/run.mjs --out tools/perf/results/browser.md
 
 ## 結果
 
-- [描画なし](results/headless.md)
+- [描画なし](results/headless.md)（⑥-2A の自動配送を含む）。ほかのアプリが動いている間に1回だけ測ったため、時間は比べる用途に使わない。変えていない通勤計算も、`dense-256` で以前の約1.6倍かかった。照合値と保存の大きさは、PCの混み具合に左右されない。PCが空いているときに測り直す
+- [描画なし・自動配送の前](results/headless-before-delivery.md)（⑤-1A）
 - [ブラウザ](results/browser.md)（⑤-1B）
 - ⑤-2の前後：[変更前](results/browser-bake-before.md)、[変更後1回目](results/browser-bake-after.md)、[変更後2回目](results/browser-bake-after-2.md)
