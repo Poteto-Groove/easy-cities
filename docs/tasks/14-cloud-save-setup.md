@@ -38,7 +38,7 @@
 
 ### Google
 
-1. [Google Auth Platform](https://console.developers.google.com/auth/clients) を開き、新しいプロジェクト（例: `easy-cities-dev`）を作る。
+1. [Google Auth Platform](https://console.developers.google.com/auth/clients) を開き、検証専用の新しいプロジェクト（例: `easy-cities-dev`）を作る。本番は別のプロジェクトにする。1人が使えなくなっても管理できるよう、IAM でチームのもう1人にもオーナー権限を付ける。
 2. 案内に従ってアプリを登録する。対象は「外部」。サポート用のメールは同意画面に出るため、個人のアドレスを見せたくなければ、管理している Google グループのアドレスを選ぶ。
 3. ブランディングの「承認済みドメイン」に `poteto.eat` を足す。
 4. クライアントを作る。種類は「ウェブ アプリケーション」、「承認済みのリダイレクト URI」に上の表の URL を入れる。
@@ -76,13 +76,14 @@ GitHub App ではなく [OAuth App](https://docs.github.com/en/apps/oauth-apps/b
 
 | 順 | 作るもの | 内容 | 戻し方 |
 | --- | --- | --- | --- |
-| 1 | Access | `cities-dev.poteto.eat` 全体に、許可した人だけのポリシーを付ける。ゲームが見える前に、必ず先に作る | アプリケーションを消す |
+| 1 | Access | `cities-dev.poteto.eat` 全体に、許可した人だけのポリシーを付ける。ゲームが見える前に、必ず先に作る | **最後に消す。** 先にカスタムドメインを外し、外から開けないことを確かめてから消す |
 | 2 | D1 | `easy-cities-dev`。場所の希望は `apac`（保証はされない） | データベースを消す |
 | 3 | 表と索引 | `server/migrations/` を適用する | データベースを作り直す |
-| 4 | Worker | ゲーム本体と API を1つで配信する。`workers.dev` とプレビューの URL は無効にする。Access を通らない入口を残さないため | Worker を消す |
+| 4 | Worker | ゲーム本体と API を1つで配信する。D1 と、1時間ごとの確認（[Cron Trigger](https://developers.cloudflare.com/workers/configuration/cron-triggers/)）をつなぐ | Worker を消す |
 | 5 | 秘密の値 | 下の表 | 値を消し、各サービスで作り直す |
 | 6 | カスタムドメイン | `cities-dev.poteto.eat` を Worker につなぐ。DNS と証明書は自動で作られる | ドメインを外し、残る証明書も消す |
 
+- **最初に配信する前に、設定ファイルで `workers_dev = false` と `preview_urls = false` にする。** [Access を通らない入口](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)を残さないため。配信した後、`workers.dev` の URL で開けないことを確かめる。
 - 静的ファイルは Worker のコードを通さず、`/api/*` だけを [`run_worker_first`](https://developers.cloudflare.com/workers/static-assets/routing/worker-script/) で Worker に渡す。
 - Workers の自動の記録は止める（仕様8章）。
 - [ホスト名は証明書の公開記録に載る](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)。名前を隠すのではなく、Access で守る。
@@ -109,18 +110,39 @@ GitHub App ではなく [OAuth App](https://docs.github.com/en/apps/oauth-apps/b
 - [ ] Google に `openid` だけで要求して通る。通らなければ `profile` を足す（仕様3章）。
 - [ ] 512KBのセーブの送信と取得が、計算時間10ミリ秒に収まる。
 - [ ] 同期1回で数えられる行数が、テストで測った値と合う。
+- [ ] Worker が検証用の D1 につながり、1時間ごとの確認が動いている。
 - [ ] 容量と回数の通知が Discord に届く。確認用に、しきい値を一時的に下げる。
 - [ ] 記録に、認証コードの入った URL、トークン、利用者 ID が残らない。
 - [ ] API を止めても、ゲームが起動して端末に保存できる。
-- [ ] 復元の手順（仕様6章）を2回続けて行い、消したものが復活しない。
+- [ ] 復元の手順を2回続けて行い、消したものが復活しない。
+
+### 復元の手順書
+
+仕様6章の順番をコマンドにした手順書を、表の形が決まる段階Aの後に作り、チーム内の資料に置く。次の3つを必ず入れる。
+
+- 控えたデータには利用者 ID が入る。管理者だけが読める場所に置き、復元が済んだら消す。
+- 途中で失敗したら、API を止めたままにする。確認が全部済むまで再開しない。
+- 対象のデータベース名と、復元前の状態に戻すための印（ブックマーク）を、始める前に控える。
 
 ## 4. 本番の前に
 
-- [ ] 案内ページを公開する。[Google の本番には、所有を確認したドメインに置いたトップページ、プライバシーポリシー、利用規約が必要](https://support.google.com/cloud/answer/15549049)。
+### 用意するもの
+
+- [ ] 案内ページを公開する。[Google の本番には、所有を確認したドメインに置いたトップページ、プライバシーポリシー、利用規約が必要](https://support.google.com/cloud/answer/15549049)。ポリシーは、トップページと同意画面の両方からリンクする。
 - [ ] Search Console で `poteto.eat` の所有を確認する。
+- [ ] 問い合わせに返信する方法と、未成年の扱いを決める。
 - [ ] 3つのサービスに、本番用のアプリを別に登録する。戻り先のホスト名は `cities.poteto.eat`。
 - [ ] Google を「本番環境」にする。アプリ名を同意画面に出すには、ブランドの確認も受ける。
-- [ ] 本番用の D1、秘密の値、Worker を作る。
-- [ ] [回数の制限](https://developers.cloudflare.com/waf/rate-limiting-rules/)を1つ作る。無料プランで条件に使えるのはパスだけで、`poteto.eat` の全ホストの `/api/` に掛かる。数えるのは IP アドレスごと、期間は10秒。回数は検証環境で通常の操作を測って決める。
-- [ ] `main` への push で動く Pages の設定と、旧配信先用の `CNAME` を外す（[公開構成](../PUBLISHING.md#公開までの確認手順案)）。
-- [ ] 公開前に、上の公式資料を読み直す。
+- [ ] 本番用の D1、秘密の値、Worker、1時間ごとの確認を作る。ここでも、最初に配信する前に `workers_dev` と `preview_urls` を無効にする。**カスタムドメインはまだつながない。**
+- [ ] `main` への push で動く Pages の設定と、旧配信先用の `CNAME` を外す。
+
+### 公開の承認を得る前に確かめること
+
+- [ ] [公開構成の確認手順](../PUBLISHING.md#公開までの確認手順案)を最後まで行う。配布物の照合、切り戻しの試験、ポリシーと実際の動作の照合を含む。
+- [ ] 3章の確認がすべて済んでいる。
+- [ ] 公式資料を読み直し、変わった点を手順に反映する。
+
+### 公開の承認を得た後
+
+1. [回数の制限](https://developers.cloudflare.com/waf/rate-limiting-rules/)を1つ作る。無料プランで条件に使えるのはパスだけなので、`poteto.eat` の全ホストの `/api/` に掛かる。先に、既存の規則と、`/api/` を使うほかのホストがないかを確かめる。数えるのは IP アドレスごと、期間は10秒。回数は、検証環境で通常の操作を測って決める。正しい利用者を止めてしまったら、規則を無効にする。
+2. `cities.poteto.eat` を Worker につなぐ。**この時点でゲームが公開される。** 戻すときはドメインを外す。
