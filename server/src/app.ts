@@ -41,7 +41,7 @@ type App = { Bindings: Deps; Variables: { session: Session } };
 type Ctx = Context<App>;
 
 /** 1つの街の、圧縮後の上限。 */
-export const MAX_SAVE_BYTES = 512 * 1024;
+export const MAX_SAVE_BYTES = 256 * 1024;
 const MAX_JSON_BYTES = 1024;
 
 const PURPOSES = ["login", "verify", "link"] as const;

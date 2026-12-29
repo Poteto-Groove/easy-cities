@@ -59,6 +59,7 @@ export function isInside(folder: string, path: string): boolean {
 /**
  * 復元したデータベースの記録のうち、控えに続いていないもの。あれば、復元していないか、控えを取り違えている。
  * 8日を過ぎた記録は、控えたときには消えていることがあるので比べない。
+ * 毎時の掃除と時計のずれを見込み、2時間の余裕を持たせる。
  */
 export function strayRecord(restored: JournalRow[], saved: BackupFile): JournalRow | undefined {
   const kept = Date.parse(saved.takenAt) / 1000 - 8 * 86_400 + 2 * 3600;

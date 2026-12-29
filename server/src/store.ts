@@ -126,7 +126,7 @@ const summary = (row: SummaryRow): Summary => ({
 
 /**
  * セーブの中身は16進の文字列で受け渡し、保存するときは unhex でバイト列に戻す。
- * D1 はバイト列を1バイトずつの数値の配列に直して送り、同じ形で返す。512KBでは配列の変換が重い。
+ * D1 はバイト列を1バイトずつの数値の配列に直して送り、同じ形で返す。大きな街では配列の変換が重い。
  */
 export function toHex(bytes: Uint8Array): string {
   const native = bytes as Uint8Array & { toHex?: () => string };

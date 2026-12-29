@@ -236,8 +236,8 @@ test("容量は、データベース全体の大きさを読む", async () => {
   const before = await world.store.size();
   assert.ok(before > 0);
   const browser = await world.player("google", "1001");
-  await browser.put(0, "x".repeat(400_000));
-  assert.ok((await world.store.size()) - before >= 400_000);
+  await browser.put(0, "x".repeat(200_000));
+  assert.ok((await world.store.size()) - before >= 200_000);
 });
 
 test("復元の間に止めると、どの要求も1時間ごとの確認も、データベースに触れない", async () => {

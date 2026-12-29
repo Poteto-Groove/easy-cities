@@ -652,7 +652,7 @@ describe("替えられないとき", () => {
     expect([next.money, page.money]).toEqual([5, 1000]);
   });
 
-  test("512KBを超える街は送らず、端末には保存を続ける", async () => {
+  test("256KBを超える街は送らず、端末には保存を続ける", async () => {
     const { world, line, page } = await synced();
     const random = () => Math.random().toString(36);
     page.city.achievements.push(Array.from({ length: 80_000 }, random).join(""));

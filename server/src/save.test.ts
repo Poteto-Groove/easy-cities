@@ -310,7 +310,7 @@ test("世代と最新のセーブの番号がずれていても、次の保存�
   );
 });
 
-test("512KBまで受け付け、超えたら読まずに断る", async () => {
+test("256KBまで受け付け、超えたら読まずに断る", async () => {
   const world = await World.open();
   const browser = await world.player("google", "1001");
   const send = (body: BodyInit, generation: number, headers = {}) =>
