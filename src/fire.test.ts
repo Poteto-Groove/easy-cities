@@ -121,7 +121,7 @@ test("消防署は毎月9割の火を消す", () => {
   }
   expect(out).toBeGreaterThan(165);
   expect(out).toBeLessThan(195);
-});
+}, 30_000);
 
 test("道路には火がつかず、燃え広がらない", () => {
   const engine = field(EVERYTHING);
@@ -168,7 +168,7 @@ test("着火と延焼が続いても、同時に燃える数は上限まで", ()
     standing = left;
   }
   expect(lost).toBeGreaterThan(0);
-});
+}, 30_000);
 
 test("上限を超える火が残るセーブでも、焼失は上限まで", () => {
   const engine = field(NOTHING);

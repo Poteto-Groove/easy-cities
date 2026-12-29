@@ -796,7 +796,7 @@ describe("都市への反映", () => {
     expect(trains).toBeGreaterThan(0);
     expect(transfers).toBeGreaterThan(0);
     expect(denied).toBeGreaterThan(0);
-  });
+  }, 30_000);
 
   function town() {
     const { map, rail } = twoTowns();

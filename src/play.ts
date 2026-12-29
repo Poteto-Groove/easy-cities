@@ -25,6 +25,9 @@ import {
 } from "./rail";
 import { deniedRiders } from "./rail-usage";
 import { createRailUi } from "./rail-ui";
+import { createInventoryUi } from "./inventory-ui";
+import { monthText } from "./inventory-view";
+import { nearPress } from "./press";
 
 const el = (id: string) => document.getElementById(id) as HTMLElement;
 const canvas = el("gameCanvas") as HTMLCanvasElement;
@@ -80,6 +83,7 @@ ${icon("smile")}<span>快適度<strong id="comfort"></strong></span></button>
 </footer>
 <section id="palette" class="panel" hidden></section>
 <section id="rail" class="panel" aria-label="鉄道路線" hidden></section>
+<section id="stock" class="panel" aria-labelledby="stock-title" hidden><h2 id="stock-title"></h2>${btn("close", "閉じる", "stock-close")}<div id="stock-body"></div></section>
 <dialog id="modal" aria-labelledby="dialog-title"><div id="content"></div>${btn("close", "閉じる")}</dialog>`;
 const dialog = el("modal") as HTMLDialogElement;
 let speed = 1,
@@ -95,13 +99,22 @@ function toast(text: string) {
   clearTimeout(timer);
   timer = window.setTimeout(() => (el("notice").hidden = true), 2800);
 }
-/** 読み込んだ鉄道データを直した場合と、編集できない場合に知らせる。 */
-function railNotice() {
+/** 読み込んだ鉄道データを直した場合と、鉄道か在庫のデータを使えない場合に知らせる。 */
+function loadNotice() {
   const { tracks, lines, services } = city.railIssues;
-  if (city.railLocked) toast("鉄道データは新しい版のため編集できません。元のデータは残しています");
-  else if (services) toast(`運行規模を読み取れない${services}路線を、標準に戻しました`);
+  const notes: string[] = [];
+  if (city.railLocked)
+    notes.push("鉄道データは新しい版のため編集できません。元のデータは残しています");
+  else if (services) notes.push(`運行規模を読み取れない${services}路線を、標準に戻しました`);
   else if (tracks || lines)
-    toast(`鉄道の保存データを直しました。切断した区間 ${tracks}、除外した路線 ${lines}`);
+    notes.push(`鉄道の保存データを直しました。切断した区間 ${tracks}、除外した路線 ${lines}`);
+  if (city.inventoryLocked)
+    notes.push(
+      `在庫データを読めず、在庫の計算を止めています。${
+        city.canRebuildInventory ? "「統計・財政」で作り直せます" : "元のデータは残しています"
+      }`,
+    );
+  if (notes.length) toast(notes.join("\n"));
 }
 const railUi = createRailUi({
   world,
@@ -118,6 +131,13 @@ const railUi = createRailUi({
     hud();
   },
 });
+const stockUi = createInventoryUi({
+  world,
+  city: () => city,
+  toast,
+  modal,
+  closeModal: () => dialog.close(),
+});
 function hud() {
   const s = state();
   el("level").textContent =
@@ -127,12 +147,7 @@ function hud() {
   el("net").classList.toggle("loss", s.lastReport.net < 0);
   el("pop").textContent = fmt(s.population);
   el("comfort").textContent = fmt(s.comfort) + "%";
-  el("date").textContent =
-    2026 +
-    Math.floor(Math.max(0, s.month - 1) / 12) +
-    "年 " +
-    ((Math.max(0, s.month - 1) % 12) + 1) +
-    "月";
+  el("date").textContent = monthText(s.month);
   el("day").innerHTML = icon(day < 0.25 || day > 0.75 ? "moon" : "sun");
   document
     .querySelectorAll<HTMLElement>("[data-speed]")
@@ -190,8 +205,10 @@ function stats() {
  <small>増税すると税収が増え、発展が遅くなります。予算を増やすと発展が速まり、維持費が上がります。翌月から適用されます。</small>
  <p>翌月の快適度への影響　<output id="penalty">${-city.comfortPenalty}</output> ポイント</p>
  <small>税率10%を超える1ポイントごとに快適度が1低下。公共予算100%を下回る5ポイントごとにさらに1低下します。</small>
- <p>電力 ${Math.floor(s.powerSupplyRate)}%　給水 ${Math.floor(s.waterSupplyRate)}%　公害 ${fmt(s.pollutionLevel)}%<br>治安 ${fmt(s.securityLevel)}　教育 ${fmt(s.educationLevel)}　医療 ${fmt(s.medicalLevel)}　バス ${world.traffic.busLines} 路線</p>`,
+ <p>電力 ${Math.floor(s.powerSupplyRate)}%　給水 ${Math.floor(s.waterSupplyRate)}%　公害 ${fmt(s.pollutionLevel)}%<br>治安 ${fmt(s.securityLevel)}　教育 ${fmt(s.educationLevel)}　医療 ${fmt(s.medicalLevel)}　バス ${world.traffic.busLines} 路線</p>
+ ${stockUi.summary()}`,
   );
+  stockUi.bindSummary(stats);
   for (const key of ["tax", "budget"] as const) {
     const input = el(key) as HTMLInputElement;
     input.oninput = () => {
@@ -325,7 +342,7 @@ function menu() {
     const next = City.load();
     if (next) {
       replace(next);
-      railNotice();
+      loadNotice();
     }
     else if (City.unreadable !== null) rescue();
     else {
@@ -401,6 +418,7 @@ el("rotate").onclick = () => {
 const palette = el("palette");
 function select(index: number, chosen?: number) {
   railUi.close();
+  stockUi.close();
   clearPreview();
   active = index;
   type = chosen ?? types[index] ?? null;
@@ -577,8 +595,9 @@ canvas.onpointerdown = (e) => {
 canvas.onpointermove = (e) => {
   const b = cell(e);
   if (drag && drag.mode !== "build") {
-    // 駅を押すときの小さな手ぶれでは、地図を動かさない。
-    if (railUi.open && drag.still && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;
+    // 駅や建物を押すときの小さな手ぶれでは、地図を動かさない。
+    const pressing = railUi.open || drag.mode === "pan";
+    if (pressing && drag.still && nearPress(drag, { x: e.clientX, y: e.clientY })) return;
     drag.still = false;
     if (drag.mode === "rotate") {
       world.angle -= (e.clientX - drag.x) * 0.007;
@@ -617,8 +636,14 @@ canvas.onpointermove = (e) => {
 };
 canvas.onpointerup = (e) => {
   if (drag?.mode === "build" && type !== null && !state().gameOver) build(drag.a, cell(e), type);
-  if (drag?.mode === "pan" && drag.still && e.button === 0 && !state().gameOver)
-    railUi.click(e.clientX, e.clientY);
+  // 途中の移動が届かないこともあるため、離した位置も確かめる。
+  const clicked = drag?.still && nearPress(drag, { x: e.clientX, y: e.clientY });
+  if (drag?.mode === "pan" && clicked && e.button === 0) {
+    // 路線パネルを開いている間は、路線の操作を優先する。
+    if (!railUi.open) {
+      if (active < 0) stockUi.click(e.clientX, e.clientY);
+    } else if (!state().gameOver) railUi.click(e.clientX, e.clientY);
+  }
   drag = undefined;
   clearPreview();
 };
@@ -660,8 +685,8 @@ function frame(now: number) {
     const { rail } = city.engine;
     city.tick();
     const earned = city.achievements.slice(previous);
-    // 路線の下書きは残す。解放条件は、次に選択欄を開いたときに反映される。
-    if (level !== city.level && !railUi.open) {
+    // 路線の下書きと、開いている確認欄は残す。解放条件は、次に選択欄を開いたときに反映される。
+    if (level !== city.level && active >= 0) {
       select(active);
     }
     if (earned.length) toast("実績達成　" + earned.join(" ／ "));
@@ -669,6 +694,7 @@ function frame(now: number) {
     world.rebuild(city.engine);
     hud();
     railUi.refresh();
+    stockUi.refresh();
     if (state().month % 3 === 0 && !city.save())
       toast(blockedText() ?? "自動保存に失敗しました");
     if (state().gameOver) menu();
@@ -682,7 +708,7 @@ if (bulletin.unread) {
   el("menu").setAttribute("aria-label", "都市メニュー・未読のアップデートあり");
   if (!state().gameOver && bulletin.announce()) toast("都市メニューに新しいお知らせがあります");
 }
-railNotice();
+loadNotice();
 // 保存を止めていれば、理由を知らせる。
 if (City.saveBlocked) save();
 if (state().gameOver) menu();
