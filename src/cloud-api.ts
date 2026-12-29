@@ -54,7 +54,7 @@ const UNAVAILABLE: Failure = { ok: false, reason: "unavailable" };
 /** 応答を待つ時間（ミリ秒）。街の送受信は、遅い回線でも終わるように長くする。 */
 export const TIMEOUT = { short: 15_000, save: 60_000 };
 /** 圧縮した街の上限。サーバーと同じ。 */
-export const MAX_SAVE_BYTES = 512 * 1024;
+export const MAX_SAVE_BYTES = 256 * 1024;
 /** ページを離れても送り続けられる大きさ。ブラウザの上限（64KB）より少し小さくする。 */
 const KEEPALIVE_BYTES = 60_000;
 
