@@ -53,6 +53,8 @@ const FILE_VERSION = 1;
 let unreadable: string | null = null;
 /** 保存領域そのものを読めなかったか。都市があるかもしれないため、読み直せるまで保存を止める。 */
 let accessFailed = false;
+/** このタブが最後に読み書きした、保存先の内容。 */
+let seen: string | null = null;
 export const LEVELS = [0, 1200, 5000, 15000] as const;
 /** 路線を確定できない理由。cost は見積もりの変化、money は資金不足。 */
 export type RailRefusal =
@@ -416,6 +418,18 @@ export class City {
     return unreadable !== null || accessFailed;
   }
 
+  /** このタブが保存してよいか。複数のタブが、互いの街を上書きしないようにする。 */
+  static mayWrite: () => boolean = () => true;
+
+  /** このタブが最後に読み書きした後に、別のタブが保存したか。確かめられなければ false。 */
+  static get changedElsewhere(): boolean {
+    try {
+      return localStorage.getItem(SAVE_KEY) !== seen;
+    } catch {
+      return false;
+    }
+  }
+
   /** 以前に退避したデータがあるか。次の退避で置き換わる。確かめられなければ、あるとみなす。 */
   static get hasBackup(): boolean {
     try {
@@ -427,6 +441,7 @@ export class City {
 
   /** 読めなかったデータを退避して、保存を再開する。退避できなければ止めたままにする。 */
   static setAside(): boolean {
+    if (!City.mayWrite()) return false;
     try {
       // 読み込んだ後に別のタブが書き換えていれば今の内容を、消えていれば手元の分を残す。
       const raw = localStorage.getItem(SAVE_KEY) ?? unreadable;
@@ -464,7 +479,11 @@ export class City {
   save(): boolean {
     if (City.saveBlocked) return false;
     try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify(this.pack()));
+      const raw = JSON.stringify(this.pack());
+      // 確かめてから書くまでの間に、ほかの処理を挟まない。
+      if (!City.mayWrite()) return false;
+      localStorage.setItem(SAVE_KEY, raw);
+      seen = raw;
       return true;
     } catch {
       return false;
@@ -542,6 +561,7 @@ export class City {
    * 読めないデータを守って保存を止めている間は、今の街を残すだけで、next は保存しない。
    */
   static swap(current: City, next: City): Swapped {
+    if (!City.mayWrite()) return { done: false };
     let before: string | null = null;
     try {
       before = localStorage.getItem(PREVIOUS_KEY);
@@ -564,6 +584,7 @@ export class City {
     let raw: string | null;
     try {
       raw = localStorage.getItem(SAVE_KEY);
+      seen = raw;
       accessFailed = false;
     } catch {
       accessFailed = true;
