@@ -1,7 +1,7 @@
 import * as T from "three";
 import { describe, expect, test } from "vite-plus/test";
 import { BUILDING_SIZES, TileType as Tile } from "./constants";
-import { building, type Box } from "./models";
+import { buildingAt, type Box } from "./models";
 import { PICK_HEIGHT, pickCell } from "./pick";
 
 const N = 24;
@@ -9,14 +9,19 @@ const blank = () => Array.from({ length: N }, () => Array<number>(N).fill(Tile.E
 const TILES = Object.values(Tile).filter(
   (tile): tile is Tile => typeof tile === "number" && tile !== Tile.EMPTY,
 );
-function parts(tile: number, x: number, z: number) {
-  const { width, height } = BUILDING_SIZES[tile] ?? { width: 1, height: 1 };
+/** 画面と同じ形と向きで置いた部品。 */
+function partsOn(map: number[][], x: number, z: number) {
   const list: Parameters<Box>[] = [];
   const add: Box = (...part) => {
     list.push(part);
   };
-  building(tile, x + (width - 1) / 2, z + (height - 1) / 2, add, () => {});
+  buildingAt(map, x, z, add, () => {});
   return list;
+}
+function parts(tile: number, x: number, z: number) {
+  const map = blank();
+  map[z][x] = tile;
+  return partsOn(map, x, z);
 }
 /** 地面の点を、画面のカメラと同じ角度から指す。tilt は地面からの角度。 */
 function look(x: number, z: number, angle = -0.53, tilt = 0.73) {
@@ -56,6 +61,28 @@ describe("建物を指す", () => {
         }
   });
 
+  test("道路に向けて回した建物も、描いた部品のどこからでも選べる", () => {
+    const zoned = TILES.filter((tile) => tile > 0);
+    for (const [dx, dz] of [
+      [0, 1],
+      [1, 0],
+      [0, -1],
+      [-1, 0],
+    ])
+      for (const tile of zoned) {
+        const map = blank();
+        map[12][12] = tile;
+        map[12 + dz][12 + dx] = Tile.LOCAL_ROAD;
+        for (const [x, y, z] of partsOn(map, 12, 12))
+          for (const angle of [0, 1.6, 3.1, 4.7]) {
+            // 部品の中心を通る視線が、地面に届く位置。
+            const reach = y / Math.tan(0.73);
+            const at = look(x - Math.sin(angle) * reach, z - Math.cos(angle) * reach, angle);
+            expect(pickCell(map, ...at)).toEqual({ x: 12, z: 12 });
+          }
+      }
+  });
+
   test("手前の高い建物に隠れた店を選ばない", () => {
     const map = blank();
     map[12][12] = Tile.COMMERCIAL_L1;
@@ -86,12 +113,13 @@ describe("建物を指す", () => {
 
   test("回転と傾きのある部品も、Three.js の当たり判定と同じ建物になる", () => {
     const map = blank();
-    const list: { x: number; z: number; part: Parameters<Box> }[] = [];
-    TILES.filter((tile) => !BUILDING_SIZES[tile]).forEach((tile, i) => {
+    const spots = TILES.filter((tile) => !BUILDING_SIZES[tile]).map((tile, i) => {
       const [x, z] = [8 + (i % 4), 8 + Math.floor(i / 4)];
       map[z][x] = tile;
-      for (const part of parts(tile, x, z)) list.push({ x, z, part });
+      return { x, z };
     });
+    // 隣の道路で向きが変わるため、全部並べてから部品を集める。
+    const list = spots.flatMap(({ x, z }) => partsOn(map, x, z).map((part) => ({ x, z, part })));
     const cube = new T.BoxGeometry();
     const meshes = list.map(({ x, z, part: [u, y, v, w, h, d, , yaw = 0, roll = 0] }) => {
       const mesh = new T.Mesh(cube);

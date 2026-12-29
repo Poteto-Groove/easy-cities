@@ -1,5 +1,5 @@
 import { BUILDING_SIZES } from "./constants";
-import { building, type Box } from "./models";
+import { buildingAt, type Box } from "./models";
 
 type Point = { x: number; z: number };
 type Part = Parameters<Box>;
@@ -35,7 +35,7 @@ export function pickCell(map: readonly (readonly number[])[], from: Point, to: P
         first = at;
         picked = { x, z };
       };
-      building(tile, x + (width - 1) / 2, z + (height - 1) / 2, check, () => {});
+      buildingAt(map, x, z, check, () => {});
     }
   return picked;
 }
