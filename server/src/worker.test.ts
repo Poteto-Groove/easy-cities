@@ -114,6 +114,26 @@ test("通知に失敗したら記録に残し、次の回に送り直す。通�
   assert.ok(!JSON.stringify(world.logs).includes("secret"));
 });
 
+test("無料枠を使い切って印を書けなくても、毎時知らせ、残りの確認も続ける", async () => {
+  const { world, run } = await watch();
+  const { claimAlerts } = world.store;
+  const full = "D1_ERROR: Your account has exceeded D1's free tier daily row write limit. Upgrade";
+  const tried: string[] = [];
+  world.store.claimAlerts = async (kind) => {
+    tried.push(kind);
+    throw new Error(full);
+  };
+  for (let i = 0; i < 2; i++) {
+    const sent = await run({ written: 1 });
+    assert.equal(sent.length, 1);
+    assert.match(sent[0], /使い切りました/);
+  }
+  assert.deepEqual(tried.slice(0, 4), ["capacity", "written", "read", "requests"]);
+  assert.ok(world.logs.every(({ reason }) => reason === "daily-limit"));
+  world.store.claimAlerts = claimAlerts;
+  assert.deepEqual(await run({ written: 0 }), []);
+});
+
 test("集計を読めなくても、容量は確認する。まだ使っていない日は0とみなす", async () => {
   const { world, run } = await watch();
   assert.equal((await run({ size: 0.6, analytics: "error" })).length, 1);

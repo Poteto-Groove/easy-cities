@@ -231,6 +231,69 @@ test("ログイン先を足し、外せる。最後の1つは外せない", asyn
   );
 });
 
+test("解除すると、ほかの端末はログアウトする。残すことも選べる", async () => {
+  const world = await World.open();
+  const browser = await world.player("google", "1001");
+  await browser.link("discord", "2002");
+  await browser.link("github", "3003");
+  const other = world.browser();
+  await other.visit("discord", "2002");
+  await other.open();
+  const stranger = await world.player("google", "1009");
+  const status = async (who: typeof browser) => (await who.call("GET", "/api/me")).status;
+
+  assert.equal((await browser.call("DELETE", "/api/links/github?others=keep")).status, 204);
+  assert.equal(await status(other), 200);
+  // 外せなかったときは、ログアウトさせない。
+  assert.equal((await browser.call("DELETE", "/api/links/github")).status, 404);
+  assert.equal(await status(other), 200);
+  assert.equal((await browser.call("DELETE", "/api/links/discord")).status, 204);
+  assert.deepEqual([await status(browser), await status(other)], [200, 401]);
+  assert.equal((await browser.call("DELETE", "/api/links/google")).status, 409);
+  assert.equal(await status(stranger), 200);
+});
+
+test("すべての端末からログアウトできる。ほかの人には影響しない", async () => {
+  const world = await World.open();
+  const browser = await world.player("google", "1001");
+  const other = world.browser();
+  await other.visit("google", "1001");
+  const stranger = await world.player("google", "1009");
+  const wrong = await browser.call("DELETE", "/api/sessions", { "X-Account": stranger.tag });
+  assert.equal(wrong.status, 409);
+  assert.equal(await world.count("sessions"), 3);
+  assert.equal((await browser.call("DELETE", "/api/sessions")).status, 204);
+  assert.equal(browser.cookies.has("__Host-session"), false);
+  assert.equal((await other.call("GET", "/api/me")).status, 401);
+  assert.equal((await stranger.call("GET", "/api/me")).status, 200);
+});
+
+test("本人確認をやり直すと、前のトークンは使えなくなる", async () => {
+  const world = await World.open();
+  const browser = await world.player("google", "1001");
+  const thief = world.browser();
+  for (const [name, value] of browser.cookies) thief.cookies.set(name, value);
+  thief.tag = browser.tag;
+  world.now += 11 * MINUTE;
+  // 失敗した確認では、替えない。
+  assert.equal((await browser.visit("google", "1009", "verify")).account, "not-linked");
+  assert.equal((await thief.call("GET", "/api/me")).status, 200);
+  assert.equal((await browser.visit("google", "1001", "verify")).account, "verified");
+  assert.equal((await thief.call("DELETE", "/api/account")).status, 401);
+  assert.equal(await world.count("sessions"), 1);
+  assert.equal((await browser.call("DELETE", "/api/account")).status, 204);
+});
+
+test("ページを開くだけでも、最後に使った時刻が1日1回進む", async () => {
+  const world = await World.open();
+  const browser = await world.player("google", "1001");
+  for (let day = 0; day < 3; day++) {
+    world.now += 20 * DAY;
+    assert.equal((await browser.call("GET", "/api/me")).status, 200);
+  }
+  assert.deepEqual(await world.rows("SELECT used_at FROM sessions"), [{ used_at: world.now }]);
+});
+
 test("2つのログイン先を同時に外しても、1つは残る", async () => {
   const world = await World.open();
   const browser = await world.player("google", "1001");

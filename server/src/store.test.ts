@@ -26,8 +26,8 @@ test("本人確認から10分ちょうどまでは追加、解除、退会がで
   const limit = world.now + 10 * MINUTE;
   assert.equal(await store.link("late", session.hash, limit + 1), false);
   assert.equal(await store.link("in-time", session.hash, limit), true);
-  assert.equal(await store.unlink(session, "discord", limit + 1), false);
-  assert.equal(await store.unlink(session, "discord", limit), true);
+  assert.equal(await store.unlink(session, "discord", true, limit + 1), false);
+  assert.equal(await store.unlink(session, "discord", true, limit), true);
   assert.equal(await store.leave(session, limit + 1), false);
   assert.equal(await world.count("accounts"), 1);
   assert.equal(await store.leave(session, limit), true);

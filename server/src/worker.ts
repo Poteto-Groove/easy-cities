@@ -59,6 +59,15 @@ export default {
 /** 期限切れの行を消し、容量と今日の回数を調べる。1つが失敗しても、残りは続ける。 */
 export async function hourly(deps: CheckDeps): Promise<void> {
   const time = deps.now();
+  let exhausted = false;
+  const attempt = async (step: string, run: () => Promise<void>) => {
+    try {
+      await run();
+    } catch (error) {
+      deps.log({ event: `hourly-${step}`, reason: reasonOf(error) });
+      if (limitOf(error)) exhausted = true;
+    }
+  };
   const steps = {
     purge: () => deps.store.purge(time),
     capacity: async () => {
@@ -73,17 +82,16 @@ export async function hourly(deps: CheckDeps): Promise<void> {
       for (const kind of Object.keys(DAILY) as (keyof Usage)[]) {
         const { name, limit, unit } = DAILY[kind];
         const text = `${name}：${count(usage[kind])} / ${count(limit)}${unit}`;
-        await alert(deps, kind, usage[kind] / limit, today, text, time);
+        await attempt("usage", () => alert(deps, kind, usage[kind] / limit, today, text, time));
       }
     },
   };
-  for (const [step, run] of Object.entries(steps)) {
-    try {
-      await run();
-    } catch (error) {
-      deps.log({ event: `hourly-${step}`, reason: reasonOf(error) });
-    }
-  }
+  for (const [step, run] of Object.entries(steps)) await attempt(step, run);
+  // 使い切ると、知らせた印を書けない。印に頼らず、使える状態に戻るまで毎時知らせる。
+  if (exhausted)
+    await attempt("exhausted", () =>
+      notify(deps, "無料枠を使い切りました。クラウドへの保存が止まっています。"),
+    );
 }
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -97,27 +105,32 @@ const reasonOf = (error: unknown) =>
 
 /** 新しく超えた段階があれば、いちばん高いものを1回だけ知らせる。送れなければ印を外し、次の回に送り直す。 */
 async function alert(
-  { store, fetch, webhook }: CheckDeps,
+  deps: CheckDeps,
   kind: string,
   ratio: number,
   since: number,
   text: string,
   time: number,
 ): Promise<void> {
+  const { store } = deps;
   const over = LEVELS.filter((level) => ratio * 100 > level);
   const fresh = await store.claimAlerts(kind, over, since, time);
   if (!fresh.length) return;
   const level = Math.max(...fresh);
   const closing = kind === "capacity" && level >= CLOSE_LEVEL ? "\n新しい登録を止めました。" : "";
   try {
-    await request(fetch, webhook, {
-      content: `【Easy Cities】無料枠の${level}%を超えました。\n${text}${closing}`,
-      allowed_mentions: { parse: [] },
-    });
+    await notify(deps, `無料枠の${level}%を超えました。\n${text}${closing}`);
   } catch (error) {
     await store.releaseAlerts(kind, fresh);
     throw error;
   }
+}
+
+async function notify({ fetch, webhook }: CheckDeps, text: string): Promise<void> {
+  await request(fetch, webhook, {
+    content: `【Easy Cities】${text}`,
+    allowed_mentions: { parse: [] },
+  });
 }
 
 async function request(

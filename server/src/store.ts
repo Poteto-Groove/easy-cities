@@ -184,9 +184,10 @@ export class Store {
   async touch(session: Session, now: number): Promise<void> {
     if (now - session.usedAt < DAY) return;
     await this.#sql(
-      "UPDATE sessions SET used_at = ?2 WHERE token_hash = ?1",
+      "UPDATE sessions SET used_at = ?2 WHERE token_hash = ?1 AND used_at = ?3",
       session.hash,
       now,
+      session.usedAt,
     ).all();
   }
 
@@ -220,22 +221,37 @@ export class Store {
     return inserted.meta.changes > 0;
   }
 
-  /** 今のアカウントに登録済みのログイン先で確認できたときだけ、確認した時刻を進める。 */
+  /**
+   * 今のアカウントに登録済みのログイン先で確認できたときだけ、確認済みの新しいセッションに替える。
+   * 前のトークンが盗まれていても、確認した後は使えない。待っていた追加は引き継ぐ。
+   */
   async verify(
     sessionHash: string,
+    newHash: string,
     provider: Provider,
     subject: string,
     now: number,
   ): Promise<boolean> {
-    const { meta } = await this.#sql(
-      `UPDATE sessions SET verified_at = ?4 WHERE token_hash = ?1
-       AND account_id = (SELECT account_id FROM identities WHERE provider = ?2 AND subject = ?3)`,
-      sessionHash,
-      provider,
-      subject,
-      now,
-    ).all();
-    return meta.changes > 0;
+    const created = "EXISTS (SELECT 1 FROM sessions WHERE token_hash = ?2)";
+    const [inserted] = await this.#db.batch([
+      this.#sql(
+        `INSERT INTO sessions (token_hash, account_id, created_at, used_at, verified_at)
+         SELECT ?2, account_id, ?5, ?5, ?5 FROM sessions WHERE token_hash = ?1
+         AND account_id = (SELECT account_id FROM identities WHERE provider = ?3 AND subject = ?4)`,
+        sessionHash,
+        newHash,
+        provider,
+        subject,
+        now,
+      ),
+      this.#sql(
+        `UPDATE pending SET session_hash = ?2 WHERE session_hash = ?1 AND ${created}`,
+        sessionHash,
+        newHash,
+      ),
+      this.#sql(`DELETE FROM sessions WHERE token_hash = ?1 AND ${created}`, sessionHash, newHash),
+    ]);
+    return inserted.meta.changes > 0;
   }
 
   async logout(sessionHash: string | null, pendingHash: string | null): Promise<void> {
@@ -243,6 +259,11 @@ export class Store {
       this.#sql("DELETE FROM sessions WHERE token_hash = ?1", sessionHash),
       this.#sql("DELETE FROM pending WHERE token_hash = ?1", pendingHash),
     ]);
+  }
+
+  /** 今の端末も含めて、すべての端末からログアウトする。 */
+  async logoutAll(accountId: string): Promise<void> {
+    await this.#sql("DELETE FROM sessions WHERE account_id = ?1", accountId).all();
   }
 
   // ---- 登録、追加、解除、退会 ----
@@ -360,8 +381,16 @@ export class Store {
     return results[1].meta.changes > 0;
   }
 
-  /** 残りが2つ以上のときだけ外す。数の確認と解除は1つの SQL で行う。 */
-  async unlink(session: Session, provider: Provider, now: number): Promise<boolean> {
+  /**
+   * 残りが2つ以上のときだけ外す。数の確認と解除は1つの SQL で行う。
+   * keepOthers でなければ、外せたときに、ほかの端末をすべてログアウトさせる。
+   */
+  async unlink(
+    session: Session,
+    provider: Provider,
+    keepOthers: boolean,
+    now: number,
+  ): Promise<boolean> {
     const where = `WHERE account_id = ?1 AND provider = ?2
       AND (SELECT count(*) FROM identities WHERE account_id = ?1) >= 2
       AND EXISTS (SELECT 1 FROM sessions WHERE token_hash = ?3 AND account_id = ?1
@@ -373,9 +402,19 @@ export class Store {
          SELECT 'unlink', account_id, provider, subject, ?4 FROM identities ${where}`,
         ...values,
       ),
+      // 外す前に、外せる条件を同じ式で確かめる。
+      ...(keepOthers
+        ? []
+        : [
+            this.#sql(
+              `DELETE FROM sessions WHERE account_id = ?1 AND token_hash <> ?3
+               AND EXISTS (SELECT 1 FROM identities ${where})`,
+              ...values,
+            ),
+          ]),
       this.#sql(`DELETE FROM identities ${where}`, ...values),
     ]);
-    return results[1].meta.changes > 0;
+    return results[results.length - 1].meta.changes > 0;
   }
 
   /** 退会。ログイン先、セッション、確認待ち、セーブは、外部キーで一緒に消える。 */
@@ -465,8 +504,10 @@ export class Store {
     const results = await this.#db.batch<Record<string, unknown>>([
       ...(keep
         ? [
+            // 前に残した街は消す。履歴に戻すと、1時間おきの並びが崩れる。
             this.#sql(
-              `UPDATE saves SET kept = 0 WHERE account_id = ?1 AND kept = 1 AND ${guard}`,
+              `DELETE FROM saves WHERE account_id = ?1 AND kept = 1 AND ${guard}
+               AND generation < (SELECT max(generation) FROM saves WHERE account_id = ?1)`,
               ...key,
             ),
             this.#sql(
@@ -719,6 +760,12 @@ export class Store {
         `DELETE FROM saves WHERE account_id IN (SELECT account_id FROM journal WHERE kind = 'delete-save')
          AND saved_at <= (SELECT max(at) FROM journal j
                           WHERE j.kind = 'delete-save' AND j.account_id = saves.account_id)`,
+      ),
+      // 別々の時点への復元を重ねると、残った街の番号が世代より大きいことがある。次の保存と重ならないようにする。
+      this.#db.prepare(
+        `UPDATE accounts SET generation = s.latest FROM
+           (SELECT account_id, max(generation) AS latest FROM saves GROUP BY account_id) AS s
+         WHERE accounts.id = s.account_id AND accounts.generation < s.latest`,
       ),
       this.#db.prepare("DELETE FROM pending"),
       this.#db.prepare("DELETE FROM sessions"),

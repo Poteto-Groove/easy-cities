@@ -245,6 +245,31 @@ test("食い違いで残した街は、何度同期しても消えず、5世代�
   assert.equal(saves.length, 6);
 });
 
+test("食い違いを重ねても、前に残した街が履歴に戻らず、間隔が崩れない", async () => {
+  const world = await World.open();
+  const browser = await world.player("google", "1001");
+  const start = world.now;
+  const at = async (minutes: number, generation: number, keep: "0" | "1") => {
+    world.now = start + minutes * MINUTE;
+    const response = await browser.put(generation, `at-${minutes}`, { "X-Save-Keep": keep });
+    assert.equal(response.status, 200);
+  };
+  await at(0, 0, "0");
+  await at(5, 1, "0");
+  await at(60, 2, "1"); // 5分の街を残す
+  await at(120, 3, "0");
+  await at(180, 4, "1"); // 120分の街を残す
+  assert.deepEqual(
+    (await browser.saves()).map(({ generation, kept }) => [generation, kept]),
+    [
+      [5, false],
+      [4, true],
+      [3, false],
+      [1, false],
+    ],
+  );
+});
+
 test("残した街との間隔が1時間に満たなくても、間引かない", async () => {
   const world = await World.open();
   const browser = await world.player("google", "1001");

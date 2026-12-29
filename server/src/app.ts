@@ -185,16 +185,20 @@ const signedIn: MiddlewareHandler<App> = async (c, next) => {
   return next();
 };
 
+/** 最後に使った時刻を進める。書き込みの枠を使い切った日も、読み出しは続けられるようにする。 */
+async function touch(c: Ctx): Promise<void> {
+  try {
+    await c.env.store.touch(c.get("session"), c.env.now());
+  } catch (error) {
+    report(c, "touch", error);
+  }
+}
+
 /** 画面が覚えているアカウントと、今のセッションのアカウントが同じことを確かめてから、読み書きする。 */
 const sameAccount: MiddlewareHandler<App> = async (c, next) => {
   const session = c.get("session");
   if (c.req.header("X-Account") !== session.tag) return fail(c, 409, "account-changed");
-  try {
-    await c.env.store.touch(session, c.env.now());
-  } catch (error) {
-    // 書き込みの枠を使い切った日も、読み出しは続けられるようにする。
-    report(c, "touch", error);
-  }
+  await touch(c);
   return next();
 };
 
@@ -279,8 +283,13 @@ app.get("/callback/:provider", async (c) => {
     const session = await currentSession(c);
     if (!session) return back(c, "signed-out", provider);
     if (flow.purpose === "verify") {
-      const known = await c.env.store.verify(session.hash, provider, subject, now);
-      return back(c, known ? "verified" : "not-linked", provider);
+      const token = base64url(c.env.random(32));
+      const { store } = c.env;
+      if (!(await store.verify(session.hash, await hashOf(token), provider, subject, now)))
+        return back(c, "not-linked", provider);
+      // 待っている追加の Cookie は残す。
+      setCookie(c, "session", token, { ...COOKIE, maxAge: SESSION_SECONDS });
+      return back(c, "verified", provider);
     }
     return await prepareLink(c, session, provider, subject);
   } catch (error) {
@@ -387,7 +396,17 @@ app.post("/logout", async (c) => {
 
 // ---- ログイン先と退会 ----
 
-app.get("/me", signedIn, async (c) => c.json(await c.env.store.me(c.get("session"))));
+app.get("/me", signedIn, async (c) => {
+  await touch(c);
+  return c.json(await c.env.store.me(c.get("session")));
+});
+
+app.delete("/sessions", signedIn, sameAccount, async (c) => {
+  await c.env.store.logoutAll(c.get("session").accountId);
+  deleteCookie(c, "session", COOKIE);
+  deleteCookie(c, "pending", COOKIE);
+  return c.body(null, 204);
+});
 
 app.post("/links", signedIn, sameAccount, async (c) => {
   const session = c.get("session");
@@ -403,7 +422,12 @@ app.delete("/links/:provider", signedIn, sameAccount, async (c) => {
   const session = c.get("session");
   const provider = c.req.param("provider");
   if (!verified(c, session)) return fail(c, 403, "verify-required");
-  if (isProvider(provider) && (await c.env.store.unlink(session, provider, c.env.now())))
+  // 指定がなければ、安全な方（ほかの端末をログアウトさせる）にする。
+  const keepOthers = c.req.query("others") === "keep";
+  if (
+    isProvider(provider) &&
+    (await c.env.store.unlink(session, provider, keepOthers, c.env.now()))
+  )
     return c.body(null, 204);
   const rest = await c.env.store.providers(session.accountId);
   return rest.some((value) => value === provider)

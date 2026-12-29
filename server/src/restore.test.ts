@@ -149,6 +149,29 @@ test("アカウントを控えられなくても、記録からやり直せば�
   }
 });
 
+test("別々の時点への復元を重ねても、次の保存が成功する", async () => {
+  const world = await World.open();
+  const browser = await world.player("google", "1001");
+  await browser.put(0, "first");
+  const restoreFirst = await snapshot(world);
+  world.now += HOUR;
+  await browser.put(1, "second");
+  world.now += HOUR;
+  await browser.put(2, "third");
+  const restoreThird = await snapshot(world);
+  const { journal } = await world.store.backup();
+  await restoreFirst();
+  await world.store.rebuild(journal, tags());
+  const backup = await world.store.backup();
+  assert.equal(backup.accounts[0].generation, 1);
+  await restoreThird();
+  await world.store.restore(backup, tags());
+  await browser.visit("google", "1001");
+  const { generation } = await browser.open();
+  assert.equal(generation, 3);
+  assert.equal((await browser.put(generation, "fourth")).status, 200);
+});
+
 test("消した後に送り直した街は、復元しても残る", async () => {
   const world = await World.open();
   const browser = await world.player("google", "1001");
