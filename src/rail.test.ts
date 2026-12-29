@@ -530,3 +530,27 @@ test.each([
   expect([rail.tracks, rail.lines]).toEqual([plain.rail.tracks, plain.rail.lines]);
   expect(dropped).toMatchObject({ tracks: count, lines: count });
 });
+
+test("壊れた線路は、何度参照されても1回しか調べない", () => {
+  // 盤面を折り返して進む長い線路。最後まで進まないと、経由点が線路の上にないことが分からない。
+  const path = [p(2, 2)];
+  for (let z = 6; z < 60; z += 2) path.push(p(z % 4 ? 2 : 60, z - 2), p(z % 4 ? 2 : 60, z));
+  const to = path[path.length - 1];
+  const map = put(blank(), T.STATION, 2, p(2, 2), to);
+  const line = { name: "線", stops: [p(2, 2), to], tracks: [1], service: 0 };
+  const read = (via: RailPoint[], count: number) => {
+    const sign = vi.spyOn(Math, "sign").mockClear();
+    const tracks = [{ id: 1, from: p(2, 2), to, via, path }];
+    const lines = Array.from({ length: count }, (_, i) => ({ ...line, id: i + 1 }));
+    const { rail, dropped } = readRail(
+      { version: 2, nextTrack: 2, nextLine: 999, tracks, lines },
+      map,
+    );
+    return { kept: rail.tracks.length, dropped: dropped.tracks, steps: sign.mock.calls.length };
+  };
+  expect(read([], 1)).toMatchObject({ kept: 1, dropped: 0 });
+  const once = read([p(61, 61)], 1);
+  expect(once).toMatchObject({ kept: 0, dropped: 1 });
+  expect(once.steps).toBeGreaterThan(100);
+  expect(read([p(61, 61)], 200)).toEqual({ kept: 0, dropped: 200, steps: once.steps });
+});

@@ -587,6 +587,12 @@ export function readRail(raw: unknown, map: readonly number[][]): RailLoad {
   const taken = new Set<number>();
   const lineIds = new Set<number>();
   const names = new Set<string>();
+  // 使われた点は増えるだけなので、一度通れなかった線路は後でも通れない。何度参照されても調べ直さない。
+  const passes = (track: RailTrack) => {
+    if (!trackFault(sites, track, taken)) return true;
+    byId.delete(track.id);
+    return false;
+  };
   for (const value of rawLines) {
     const stops = isRecord(value) ? readPoints(value.stops) : null;
     const ids = isRecord(value) ? list(value.tracks) : [];
@@ -611,12 +617,7 @@ export function readRail(raw: unknown, map: readonly number[][]): RailLoad {
         track &&
         ((samePoint(track.from, a) && samePoint(track.to, b)) ||
           (samePoint(track.from, b) && samePoint(track.to, a)));
-      if (
-        !track ||
-        !linked ||
-        part?.stops.some((p) => samePoint(p, b)) ||
-        trackFault(sites, track, taken)
-      ) {
+      if (!track || !linked || part?.stops.some((p) => samePoint(p, b)) || !passes(track)) {
         dropped.tracks++;
         part = null;
         return;
