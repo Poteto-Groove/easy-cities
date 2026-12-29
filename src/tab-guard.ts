@@ -25,6 +25,8 @@ export type TabEnvironment = {
   };
 };
 export type TabGuard = {
+  /** タブを1つに絞れるブラウザか。絞れなければ、クラウドと同期しない。 */
+  exclusive: boolean;
   /** このタブが保存してよいか。 */
   holds: () => boolean;
   /** 空いていれば、このタブで遊べるようにする。 */
@@ -50,7 +52,13 @@ function browser(): TabEnvironment | null {
 /** 必要な機能がないブラウザでは、タブを区別せず、いつでも保存できるものとする。 */
 export function guardTab(hooks: TabHooks, env = browser()): TabGuard {
   if (!env)
-    return { holds: () => true, start: hooks.onOwn, take: hooks.onOwn, leave: hooks.handOver };
+    return {
+      exclusive: false,
+      holds: () => true,
+      start: hooks.onOwn,
+      take: hooks.onOwn,
+      leave: hooks.handOver,
+    };
   const { locks, channel } = env;
   let release: (() => void) | null = null;
   let waiting: { abort: AbortController; timer: ReturnType<typeof setInterval> } | null = null;
@@ -112,6 +120,7 @@ export function guardTab(hooks: TabHooks, env = browser()): TabGuard {
   };
 
   return {
+    exclusive: true,
     holds: () => release !== null,
     start() {
       if (!release && !waiting) request({ ifAvailable: true });

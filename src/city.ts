@@ -8,6 +8,7 @@ import {
   TileType as T,
   type MapSize,
 } from "./constants";
+import { digest, isObject, readLink, type CloudLink } from "./cloud-link";
 import { planCommute, type Commute } from "./commute";
 import { runDelivery, truckLoad } from "./delivery";
 import { GameEngine, type GameState } from "./engine";
@@ -142,8 +143,15 @@ function isSample(value: unknown): value is Sample {
 }
 
 const TILES = new Set<unknown>(Object.values(T));
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+/** 街の中身ではなく、画面の操作で変わる値。同期する分があるかを調べるときは、同じ値にそろえる。 */
+const VIEW_STATE = {
+  paused: false,
+  gameSpeed: 1,
+  buildMode: "road",
+  selectedInfrastructure: "",
+  selectedLandmark: "",
+  showDemandMeters: false,
+};
 const isCount = (value: unknown): value is number =>
   Number.isSafeInteger(value) && Number(value) >= 0;
 /** 項目の版が、この版のゲームで読めるものより新しいか。 */
@@ -173,6 +181,10 @@ export class City {
   lostSalesTax: number | null = null;
   /** 読めない在庫データ。残したまま保存し、在庫の更新を止める。 */
   private foreignInventory: unknown = undefined;
+  /** クラウドのどの街の続きか。ログインしたことがなければ null で、保存する値にも項目を作らない。 */
+  link: CloudLink | null = null;
+  /** 端末に最後に保存した時刻（ミリ秒）。ひも付いていない街では、開き直すと分からない。 */
+  savedAt: number | null = null;
 
   constructor(starter = true, size: MapSize = "medium") {
     this.engine = new GameEngine({
@@ -476,12 +488,32 @@ export class City {
     };
   }
 
+  /** 街の中身の指紋。画面の操作だけでは変わらず、保存して開き直しても同じになる。 */
+  fingerprint(): string {
+    const { state, report, ...rest } = this.pack();
+    // 読み込んだ街では、設定と収支の項目の並びが変わる。
+    const sorted = (value: object) =>
+      Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return digest(
+      JSON.stringify([
+        { ...state, ...VIEW_STATE, settings: sorted(state.settings) },
+        sorted(report),
+        rest,
+      ]),
+    );
+  }
+
   save(): boolean {
     if (City.saveBlocked || !City.mayWrite()) return false;
     try {
-      const raw = JSON.stringify(this.pack());
+      const now = Date.now();
+      // 街とひも付けを別々に書くと、途中で閉じたときに食い違う。
+      const raw = JSON.stringify(
+        this.link ? { ...this.pack(), cloud: { ...this.link, savedAt: now } } : this.pack(),
+      );
       localStorage.setItem(SAVE_KEY, raw);
       seen = raw;
+      this.savedAt = now;
       return true;
     } catch {
       return false;
@@ -592,7 +624,27 @@ export class City {
     if (raw === null) return null;
     const city = City.parse(raw);
     unreadable = city ? null : raw;
+    if (city) city.restoreLink(raw);
     return city;
+  }
+
+  /** 端末に保存した街だけに、ひも付けがある。セーブファイルと「前の街」からは読まない。 */
+  private restoreLink(raw: string): void {
+    const { cloud }: Record<string, unknown> = JSON.parse(raw);
+    this.link = readLink(cloud);
+    if (this.link && isObject(cloud) && isCount(cloud.savedAt)) this.savedAt = cloud.savedAt;
+  }
+
+  /** 読めなかったデータを、ファイルに書き出す形。クラウドとのひも付けだけを除く。 */
+  static get unreadableFile(): string | null {
+    if (unreadable === null) return null;
+    try {
+      const data: unknown = JSON.parse(unreadable);
+      if (isObject(data) && "cloud" in data) return JSON.stringify({ ...data, cloud: undefined });
+    } catch {
+      // 壊れたデータは、そのまま渡す。
+    }
+    return unreadable;
   }
 
   private static parse(raw: string): City | null {
