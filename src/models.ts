@@ -1,5 +1,5 @@
 import { BUILDING_SIZES, isRoad, TileType as T } from "./constants";
-import { factory, grocer, house, LOT_STYLES } from "./lots";
+import { factory, factoryL2, grocer, grocerL2, house, houseL2, LOT_STYLES } from "./lots";
 
 /** Box dimensions are local. Rotate around local Z first, then world Y. */
 export type Box = (
@@ -22,7 +22,6 @@ const aqua = "#75b5c7";
 const dark = "#33627b";
 const red = "#ef5444";
 const yellow = "#ffbf45";
-const roofs = ["#ce6240", "#356c84", "#519484", "#ed8554", "#426587", "#b64c42"];
 const walls = ["#fff2d9", "#ffe2a5", "#faf6eb", "#f7cead"];
 const sign = [red, "#21ae96", yellow, "#5585c5"];
 
@@ -111,38 +110,16 @@ export function building(
     else if (sin) box(cx, y, cz, d, h, w, color);
     else box(cx, y, cz, w, h, d, color);
   };
-  // 隣り合う敷地が同じ外観に偏らないよう、番号を混ぜ直す。
+  // 隣り合う敷地が同じ外観に偏らないよう、番号を混ぜ直す。Lv.2 に育っても同じ番号になる。
   const style = (count: number) => (Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) >>> 8) % count;
   if (type === T.RESIDENTIAL_L1) return house(b, style(LOT_STYLES.house));
   if (type === T.COMMERCIAL_L1) return grocer(b, style(LOT_STYLES.grocer));
   if (type === T.INDUSTRIAL_L1) return factory(b, style(LOT_STYLES.factory));
-  const grass = type === T.PARK || type === T.RESIDENTIAL_L2;
+  if (type === T.RESIDENTIAL_L2) return houseL2(b, style(LOT_STYLES.house));
+  if (type === T.COMMERCIAL_L2) return grocerL2(b, style(LOT_STYLES.grocer));
+  if (type === T.INDUSTRIAL_L2) return factoryL2(b, style(LOT_STYLES.factory));
+  const grass = type === T.PARK;
   b(0, 0.018, 0, width - 0.018, 0.036, height - 0.018, grass ? "#97cb72" : concrete);
-
-  if (type === T.RESIDENTIAL_L2) {
-    const roof = roofs[(seed >>> 2) % roofs.length];
-    const floors = 2;
-    const h = 0.235 * floors + 0.055;
-    const w = 0.54 + variant * 0.035;
-    b(0, h / 2, -0.04, w, h, 0.64, wall);
-    // Each pane passes through the house, covering opposite facades in one instance.
-    for (let i = 0; i < floors; ++i) {
-      const y = i * 0.235 + 0.17;
-      b(-0.14, y, -0.04, 0.16, 0.105, 0.647, glass);
-      b(0.14, y, -0.04, 0.11, 0.105, 0.647, glass);
-      b(0, y + 0.01, -0.08, w + 0.008, 0.09, 0.26, dark);
-    }
-    b(0.14, 0.13, 0.289, 0.105, 0.19, 0.03, "#935e42");
-    b(0.14, 0.234, 0.322, 0.18, 0.025, 0.11, roof);
-    b(0, h + 0.017, -0.04, w + 0.065, 0.044, 0.74, white);
-    for (const side of [-1, 1]) {
-      b(side * w * 0.28, h + 0.104, -0.04, w * 0.66, 0.061, 0.77, roof, 0, -side * 0.43);
-    }
-    b(0, h + 0.175, -0.04, 0.058, 0.069, 0.79, roof);
-    b(0, h + 0.073, -0.04, w * 0.35, 0.13, 0.635, wall);
-    if (variant === 0) tree(x - 0.34 * cos + 0.36 * sin, z + 0.34 * sin + 0.36 * cos, 0.58);
-    return;
-  }
 
   if (type >= T.OFFICE_L1 && type <= T.OFFICE_L4) {
     const level = type - T.OFFICE_L1;
@@ -166,21 +143,6 @@ export function building(
     }
     b(-0.15, h + 0.064, -0.1, 0.23, 0.09, 0.25, slate);
     if (level === 3) b(-0.15, h + 0.256, -0.1, 0.024, 0.3, 0.024, white);
-    return;
-  }
-
-  if (type === T.COMMERCIAL_L2) {
-    const h = 0.63;
-    b(0, h / 2, -0.07, 0.77, h, 0.63, white);
-    b(0, 0.17, -0.07, 0.781, 0.19, 0.642, dark);
-    b(0, 0.48, -0.07, 0.782, 0.14, 0.643, aqua);
-    b(0, h + 0.02, -0.07, 0.812, 0.074, 0.695, accent);
-    b(0, h + 0.06, -0.07, 0.72, 0.022, 0.605, concrete);
-    b(-0.19, h + 0.105, -0.19, 0.18, 0.09, 0.21, slate);
-    for (let i = -3; i <= 3; ++i) {
-      b(i * 0.11, 0.277, 0.314, 0.11, 0.05, 0.17, i % 2 ? white : accent);
-    }
-    b(0.25, 0.143, 0.255, 0.12, 0.21, 0.032, aqua);
     return;
   }
 
@@ -221,7 +183,7 @@ export function building(
     b(u, h - 0.297, v, 0.139, 0.108, 0.139, red);
     b(u, h + 0.004, v, 0.082, 0.014, 0.082, slate);
   };
-  if ((type >= T.INDUSTRIAL_L2 && type <= T.INDUSTRIAL_L4) || type === T.POWER_PLANT) {
+  if (type === T.INDUSTRIAL_L3 || type === T.INDUSTRIAL_L4 || type === T.POWER_PLANT) {
     const power = type === T.POWER_PLANT;
     const level = power ? 3 : type - T.INDUSTRIAL_L1 + 1;
     const h = 0.21 + 0.077 * level;
@@ -233,7 +195,7 @@ export function building(
       b(i * 0.27, h + 0.017, 0.088, 0.223, 0.075, 0.56, aqua);
     }
     stack(-0.26, -0.292, 0.52 + level * 0.143);
-    if (level >= 3) stack(-0.025, -0.292, 0.43 + level * 0.143);
+    stack(-0.025, -0.292, 0.43 + level * 0.143);
     b(0.245, h * 0.405, -0.29, 0.232, h * 0.81, 0.203, power ? yellow : "#9eacaf");
     return;
   }
