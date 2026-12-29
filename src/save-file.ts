@@ -1,5 +1,4 @@
 import type { City } from "./city";
-import type { MapSize } from "./constants";
 import { monthText } from "./inventory-view";
 
 /** 大きな街でも1MBに届かない。大きすぎるファイルで画面を止めないよう、読む前に断る。 */
@@ -10,10 +9,10 @@ export const FILE_FAULTS = {
   broken:
     "Easy Cities 3D のセーブファイルとして読めませんでした。ファイルが壊れているか、別のファイルです。今の街は変わっていません。",
 };
-const SIZES: Record<MapSize, string> = {
-  small: "小 64 × 64",
-  medium: "中 128 × 128",
-  large: "大 256 × 256",
+const SIZES: Record<number, string> = {
+  64: "小 64 × 64",
+  128: "中 128 × 128",
+  256: "大 256 × 256",
 };
 const fmt = (n: number) => Math.round(n).toLocaleString("ja-JP");
 
@@ -23,16 +22,27 @@ export function fileName(month: number): string {
   return `easy-cities-3d-${year}-${current.padStart(2, "0")}.json`;
 }
 
-/** 今の街と、替える先の街を見比べる表の行。 */
-export function compareCities(current: City, next: City): [string, string, string][] {
-  const [a, b] = [current, next].map(({ engine: { state } }) => [
-    `${fmt(state.population)}人`,
-    `¥${fmt(state.money)}`,
-    monthText(state.month),
-    SIZES[state.settings.mapSize],
+type Overview = { population: number; money: number; month: number; mapSize: number };
+export const overviewOf = ({ engine: { state } }: City): Overview => ({
+  population: state.population,
+  money: state.money,
+  month: state.month,
+  mapSize: state.gridSize,
+});
+/** 2つの街を見比べる表の行。クラウドの街は、中身を受け取る前に概要だけで並べる。 */
+export function compareOverviews(current: Overview, next: Overview): [string, string, string][] {
+  const [a, b] = [current, next].map(({ population, money, month, mapSize }) => [
+    `${fmt(population)}人`,
+    `¥${fmt(money)}`,
+    monthText(month),
+    SIZES[mapSize],
   ]);
   return ["人口", "資金", "年月", "地図"].map((label, i) => [label, a[i], b[i]]);
 }
+
+/** 今の街と、替える先の街を見比べる表の行。 */
+export const compareCities = (current: City, next: City) =>
+  compareOverviews(overviewOf(current), overviewOf(next));
 
 /** 文字列をファイルとして保存させる。 */
 export function download(text: string, name: string): void {

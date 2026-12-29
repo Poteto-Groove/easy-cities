@@ -30,8 +30,14 @@ import { createInventoryUi } from "./inventory-ui";
 import { monthText } from "./inventory-view";
 import { nearPress } from "./press";
 import { guardTab, type Away } from "./tab-guard";
+import { createAccountUi } from "./account-ui";
+import { createApi, takeLanding } from "./cloud-api";
+import { canPack } from "./cloud-save";
+import { CloudSync } from "./cloud-sync";
 
 const el = (id: string) => document.getElementById(id) as HTMLElement;
+/** ログインから戻ったときの結果。読んだらすぐ URL から消し、遊べるようになってから画面に出す。 */
+let landing = takeLanding(location, history);
 const canvas = el("gameCanvas") as HTMLCanvasElement;
 const world = new World(canvas);
 let city = City.load() ?? new City();
@@ -179,8 +185,9 @@ function mapKey() {
 }
 function modal(title: string, body: string) {
   el("content").innerHTML = `<h2 id="dialog-title">${title}</h2>${body}`;
-  dialog.scrollTop = 0;
   if (!dialog.open) dialog.showModal();
+  // 開くときのフォーカスで動くので、開いた後に戻す。
+  dialog.scrollTop = 0;
 }
 function stats() {
   const { workers, jobs, commercial, industrial, office } = city.engine.employment;
@@ -252,14 +259,60 @@ el("help").onclick = () =>
 <h3>4　黒字を維持する</h3>上の資金欄から税率と予算を調整します。資金がマイナスになると破産です。人口15,000人で空港が解放されます。
 <hr>左ドラッグで移動・建設、右ドラッグで回転、ホイールでズーム。建設中は中ドラッグで移動。Esc で解除、Space で一時停止。1〜8 で従来のツール、9 で業務区を選択。`,
   );
+/** クラウドとの同期。ログインしたことのない端末では、アカウントの画面を開くまで通信しない。 */
+const api = createApi();
+const cloud = new CloudSync({
+  api,
+  available: () => tab.exclusive && canPack(),
+  holds: () => tab.holds(),
+  city: () => city,
+  replace(next) {
+    replace(next);
+    toast("街を替えました");
+    loadNotice();
+  },
+  now: Date.now,
+  visible: () => !document.hidden,
+  changed: cloudChanged,
+});
+const account = createAccountUi({
+  sync: cloud,
+  api,
+  city: () => city,
+  modal,
+  isOpen: () => dialog.open,
+  closeModal: () => dialog.close(),
+  menu: () => menu(),
+  toast,
+  go: (url) => location.assign(url),
+  now: Date.now,
+});
+let cloudState = "";
+/** 同期の様子が変わった。止まったことだけを、1回ずつ知らせる。 */
+function cloudChanged() {
+  account.refreshStatus();
+  menuMark();
+  const { status } = cloud;
+  const state = status.kind === "failed" ? status.reason : status.kind;
+  if (state === cloudState) return;
+  cloudState = state;
+  if (status.kind === "signed-out" && status.expired)
+    toast("ログインの期限が切れました。都市メニューから、もう一度ログインできます");
+  else if (status.kind === "failed" && ["daily-limit", "storage-full"].includes(status.reason))
+    toast("クラウドに保存できません。端末には保存しています");
+}
+
 const save = () => {
   if (City.unreadable !== null) rescue();
   else
     toast(
       city.save()
-        ? "都市を保存しました"
+        ? city.link
+          ? "この端末に保存しました"
+          : "都市を保存しました"
         : (blockedText() ?? "保存できません。ブラウザの空き容量を確認してください"),
     );
+  account.refreshStatus();
 };
 /** 保存を止めている理由と、再開のしかた。止めていなければ null。 */
 function blockedText(): string | null {
@@ -284,7 +337,7 @@ function rescue() {
  <small>この画面を閉じても、元のデータは消えません。都市メニューの「今すぐ保存」で、もう一度開けます。</small>`,
   );
   el("rescue-file").onclick = () => {
-    const raw = City.unreadable;
+    const raw = City.unreadableFile;
     if (raw !== null) download(raw, "easy-cities-3d-unreadable.json");
   };
   el("rescue-start").onclick = () => {
@@ -304,6 +357,7 @@ function replace(next: City) {
   world.reset(city.engine);
   hud();
   dialog.close();
+  cloud.cityChanged();
 }
 /** 今の街を別の街に替える前に、2つを見比べてもらう。今の街は1つだけ残す。 */
 function offer(next: City, title: string, label: string, note: string) {
@@ -314,6 +368,7 @@ function offer(next: City, title: string, label: string, note: string) {
     title,
     `<table class="compare"><tr><td></td><th>今の街</th><th>${label}</th></tr>${rows}</table>
     ${note}<p>今の街は、このブラウザに1つだけ残します。都市メニューの「前の街に戻す」で戻せます。${City.hasPrevious ? "以前に残した街は、今の街に置き換わります。" : ""}</p>
+    <div id="cloud-plan" role="status"></div>
     <p><button id="swap">この街に替える</button> <button id="back">やめる</button></p>
     <p id="swap-error" role="alert"></p>`,
   );
@@ -323,10 +378,12 @@ function offer(next: City, title: string, label: string, note: string) {
     loadNotice();
     if (City.saveBlocked) save();
   };
+  const link = account.plan("cloud-plan", "swap");
   // もう一度試しても、最初に消えた街を書き出せるように持ち続ける。
   let lost: string | undefined;
   el("back").onclick = menu;
   el("swap").onclick = () => {
+    next.link = link();
     const result = City.swap(city, next);
     if (result.done) return change();
     const kept = (lost ??= result.lost);
@@ -337,6 +394,8 @@ function offer(next: City, title: string, label: string, note: string) {
     if (kept !== undefined)
       el("lost").onclick = () => download(kept, "easy-cities-3d-previous.json");
     el("force").onclick = () => {
+      // 失敗した後に、残す街を選び直していることがある。
+      next.link = link();
       change();
       if (!City.saveBlocked) save();
     };
@@ -365,12 +424,23 @@ async function openFile(file: File) {
 }
 
 const bulletin = createBulletin();
+/** 都市メニューの丸印。未読のお知らせか、選んでもらうことがあるとき。 */
+function menuMark() {
+  el("menu").classList.toggle("has-news", bulletin.unread || cloud.prompt !== null);
+  const reason = cloud.prompt
+    ? "・クラウドの街を選んでください"
+    : bulletin.unread
+      ? "・未読のアップデートあり"
+      : "";
+  el("menu").setAttribute("aria-label", `都市メニュー${reason}`);
+}
 function menu() {
   modal(
     state().gameOver ? "破産しました" : "都市メニュー",
     `
  <p id="save-note">${saveNote()}</p>
  <button id="save">今すぐ保存</button> <button id="load">保存から再開</button>
+ ${account.menuSection()}
  <h3>セーブファイル</h3>
     <p>街をファイルに残し、別の端末やブラウザで続きから遊べます。</p>
     <p><button id="export">ファイルに保存</button> <button id="import">ファイルから読み込む</button>${City.hasPrevious ? ' <button id="previous">前の街に戻す</button>' : ""}</p>
@@ -384,6 +454,7 @@ function menu() {
  </div>
  <small>Easy Cities 3D　·　Poteto-Groove Team</small>`,
   );
+  account.bindMenu();
   const size = el("size") as HTMLSelectElement;
   const back = (id: string) => {
     menu();
@@ -393,8 +464,7 @@ function menu() {
   el("updates").onclick = () => {
     showUpdates(modal, bulletin.unread, () => back("updates"));
     bulletin.markRead();
-    el("menu").classList.remove("has-news");
-    el("menu").setAttribute("aria-label", "都市メニュー");
+    menuMark();
   };
   el("credits").onclick = () => showCredits(modal, () => back("credits"));
   el("save").onclick = save;
@@ -434,11 +504,14 @@ function menu() {
       const size = (el("size") as HTMLSelectElement).value as MapSize;
       modal(
         "新しい都市を開始しますか？",
-        `<p>${City.saveBlocked ? "画面の都市が新しくなります。前の街の保存データは残ります。" : "現在の都市は上書きされます。"}</p><button id='ok'>開始する</button> <button id='back'>戻る</button>`,
+        `<p>${City.saveBlocked ? "画面の都市が新しくなります。前の街の保存データは残ります。" : "現在の都市は上書きされます。"}</p><div id="cloud-plan" role="status"></div><button id='ok'>開始する</button> <button id='back'>戻る</button>`,
       );
+      const link = account.plan("cloud-plan", "ok");
       el("back").onclick = menu;
       el("ok").onclick = () => {
-        replace(new City(key === "starter", size));
+        const next = new City(key === "starter", size);
+        next.link = link();
+        replace(next);
         save();
       };
     };
@@ -763,13 +836,17 @@ const tab = guardTab({
   onOwn() {
     playing = true;
     if (awayDialog.open) awayDialog.close();
-    if (!City.changedElsewhere) return;
-    const next = City.load();
-    if (next) {
-      replace(next);
-      loadNotice();
-      if (state().gameOver) menu();
-    } else if (City.saveBlocked) save();
+    if (City.changedElsewhere) {
+      const next = City.load();
+      if (next) {
+        replace(next);
+        loadNotice();
+        if (state().gameOver) menu();
+      } else if (City.saveBlocked) save();
+    }
+    const arrived = landing;
+    landing = null;
+    void account.start(arrived);
   },
   onAway(reason) {
     playing = false;
@@ -796,8 +873,18 @@ window.addEventListener("pageshow", (e) => {
 });
 // 隠れたタブは止められることがあるので、その前に保存する。
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) city.save();
+  if (!document.hidden) return;
+  city.save();
+  cloud.leave();
 });
+// 開いたままのページで、ログインの結果の URL に移ったとき。
+window.addEventListener("hashchange", () => {
+  const next = takeLanding(location, history);
+  if (!next) return;
+  if (playing) void account.start(next);
+  else landing = next;
+});
+window.setInterval(() => cloud.poll(), 10_000);
 let last = performance.now();
 function frame(now: number) {
   const dt = Math.min((now - last) / 1000, 0.25);
@@ -826,15 +913,22 @@ function frame(now: number) {
       toast(blockedText() ?? "自動保存に失敗しました");
     if (state().gameOver) menu();
   }
+  // 建設や入力の途中では開かない。
+  if (
+    playing &&
+    !dialog.open &&
+    !awayDialog.open &&
+    !drag &&
+    !(document.activeElement instanceof HTMLInputElement)
+  )
+    account.offer();
   world.draw(delta, day);
   requestAnimationFrame(frame);
 }
 hud();
-if (bulletin.unread) {
-  el("menu").classList.add("has-news");
-  el("menu").setAttribute("aria-label", "都市メニュー・未読のアップデートあり");
-  if (!state().gameOver && bulletin.announce()) toast("都市メニューに新しいお知らせがあります");
-}
+menuMark();
+if (bulletin.unread && !state().gameOver && bulletin.announce())
+  toast("都市メニューに新しいお知らせがあります");
 loadNotice();
 // 保存を止めていれば、理由を知らせる。
 if (City.saveBlocked) save();

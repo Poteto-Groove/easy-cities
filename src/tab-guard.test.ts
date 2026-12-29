@@ -266,7 +266,9 @@ describe("保存できるタブ", () => {
     const old = guardTab({ handOver: yes, onOwn, onAway: () => {} }, null);
     old.start();
     expect(onOwn).toHaveBeenCalledTimes(1);
-    expect(old.holds()).toBe(true);
+    // 絞れないブラウザでは、クラウドと同期しない。
+    expect([old.holds(), old.exclusive]).toEqual([true, false]);
+    expect(browser().open().guard.exclusive).toBe(true);
   });
 });
 

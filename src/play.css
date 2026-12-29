@@ -631,6 +631,71 @@ dialog:has(.info-page) h2 {
 .compare th:first-child {
   text-align: left;
 }
+.account:focus {
+  outline: none;
+}
+.account p {
+  margin: 8px 0;
+}
+.account button.main {
+  background: var(--mint);
+  color: white;
+}
+.account .to-menu {
+  background: transparent;
+  color: #096c62;
+  margin: 0 0 6px;
+  padding: 4px 0;
+}
+.account-alert {
+  background: #fff3dc;
+  color: #6b4300;
+  border-radius: 9px;
+  padding: 8px 10px;
+}
+#account-error {
+  color: #a5352b;
+}
+#account-error:empty {
+  display: none;
+}
+/* 選択肢は、文字のどこを押しても選べる。 */
+.pick {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 0;
+  cursor: pointer;
+}
+.pick input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 4px 0 0;
+}
+.history {
+  display: grid;
+  gap: 4px;
+}
+.history button {
+  margin: 0;
+  text-align: left;
+}
+/* 長い日時と金額で、表と一覧が狭い画面からはみ出さないようにする。 */
+.compare td,
+.stock-list dd {
+  overflow-wrap: anywhere;
+}
+.compare th {
+  word-break: keep-all;
+}
+#cloud-status dt {
+  flex: none;
+}
+#cloud-status dd {
+  flex: 1 1 12em;
+  text-align: right;
+}
 dialog::backdrop {
   background: #112f494f;
   backdrop-filter: blur(4px);
