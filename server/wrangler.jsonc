@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  // 段階Aの設定。公開先の経路、静的ファイルの配信、検証環境は、実装のCで足す。
+  // 上の階層は本番用。公開先の経路と静的ファイルの配信は、本番の準備で足す。検証環境は下の env.dev。
   "name": "easy-cities",
   "main": "src/worker.ts",
   "compatibility_date": "2026-12-29",
@@ -40,5 +40,41 @@
     "redact_query_string": true,
     "logs": { "enabled": true, "invocation_logs": false },
     "traces": { "enabled": false },
+  },
+  "env": {
+    // 検証環境。Worker の名前は easy-cities-dev になる。コマンドには必ず `--env dev` を付ける。
+    // workers_dev、preview_urls、triggers、observability は上の値を引き継ぐ。D1、vars、secrets は引き継がれない。
+    "dev": {
+      // ゲーム本体（ルートで `npm run build` した結果）。/api/ の下だけを Worker に渡す。
+      "assets": {
+        "directory": "../dist",
+        "run_worker_first": ["/api/*"],
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "easy-cities-dev",
+          "database_id": "d296f55c-e7fd-418d-be79-af4735f6c246",
+          "migrations_dir": "migrations",
+        },
+      ],
+      "vars": {
+        "APP_ORIGIN": "https://cities-dev.poteto.eat",
+      },
+      "secrets": {
+        "required": [
+          "SIGNING_KEY",
+          "GOOGLE_CLIENT_ID",
+          "GOOGLE_CLIENT_SECRET",
+          "DISCORD_CLIENT_ID",
+          "DISCORD_CLIENT_SECRET",
+          "GITHUB_CLIENT_ID",
+          "GITHUB_CLIENT_SECRET",
+          "ALERT_WEBHOOK_URL",
+          "ANALYTICS_ACCOUNT_ID",
+          "ANALYTICS_TOKEN",
+        ],
+      },
+    },
   },
 }

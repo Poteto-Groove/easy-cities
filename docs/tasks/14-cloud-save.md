@@ -66,7 +66,7 @@ flowchart LR
 | Discord | `identify` だけ | `id` |
 | GitHub | 指定なし | `id`（数値。変更できるログイン名は使わない） |
 
-Google の公式の説明には、`openid` に `profile` か `email` を添えると書かれている。`openid` だけで通るかを最初に試す。通らなければ `profile` を足し、届いた名前と画像は保存せずに捨てる。
+Google の公式の説明には、`openid` に `profile` か `email` を添えると書かれている。検証環境では `openid` だけで通った（2026-12-30）。後で通らなくなったら `profile` を足し、届いた名前と画像は保存せずに捨てる。
 
 ### セッション
 

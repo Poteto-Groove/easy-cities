@@ -2,7 +2,7 @@
 
 [仕様](14-cloud-save.md) ｜ [実装の指示書](14-cloud-save-brief.md) ｜ [公開構成](../PUBLISHING.md)
 
-指示書の段階C。2026-12-30 時点の公式資料をもとにした準備用の手順で、まだ何も作っていない。設定の名前とコマンドの細部は、段階A（サーバー）の実装に合わせて確定する。
+指示書の段階C。2026-12-30 時点の公式資料をもとにした手順。検証環境（1章と2章）は 2026-12-30 に作成済みで、設定は `server/wrangler.jsonc` の `env.dev`。本番は未作成。
 
 ## 順番
 
@@ -100,14 +100,14 @@ GitHub App ではなく [OAuth App](https://docs.github.com/en/apps/oauth-apps/b
 | 通知先の Webhook | 1章 |
 | 使用量を調べる API トークン（段階Aの実装が使う場合） | Cloudflare。使用量の読み取りだけを許可する |
 
-[`wrangler secret put`](https://developers.cloudflare.com/workers/configuration/secrets/) は、値を入れた時点で Worker にすぐ反映される。本番で入れ替えるときは、時間を選んで行う。
+[`wrangler secret put`](https://developers.cloudflare.com/workers/configuration/secrets/) は、値を入れた時点で Worker にすぐ反映される。**検証環境では、配信、表の適用、秘密の値のどのコマンドにも `--env dev` を付ける**（例: `npx wrangler secret put SIGNING_KEY --env dev`）。付けないと本番が対象になる。本番で入れ替えるときは、時間を選んで行う。
 
 ## 3. 検証環境で確かめること
 
 仕様9章のうち、手元のテストで分からないものを先に確かめる。
 
-- [ ] 許可していない人が、ゲームの画面、画像、`/api/` のどれも開けない。
-- [ ] Google に `openid` だけで要求して通る。通らなければ `profile` を足す（仕様3章）。
+- [x] 許可していない人が、ゲームの画面、画像、`/api/` のどれも開けない（2026-12-30）。
+- [x] Google に `openid` だけで要求して通る（2026-12-30）。Discord と GitHub の本人確認も成功。
 - [ ] 512KBのセーブの送信と取得が、計算時間10ミリ秒に収まる。
 - [ ] 同期1回で数えられる行数が、テストで測った値と合う。
 - [ ] Worker が検証用の D1 につながり、1時間ごとの確認が動いている。
