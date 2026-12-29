@@ -109,7 +109,11 @@ function loadNotice() {
   else if (tracks || lines)
     notes.push(`鉄道の保存データを直しました。切断した区間 ${tracks}、除外した路線 ${lines}`);
   if (city.inventoryLocked)
-    notes.push("在庫データを読めず、在庫の計算を止めています。「統計・財政」で作り直せます");
+    notes.push(
+      `在庫データを読めず、在庫の計算を止めています。${
+        city.canRebuildInventory ? "「統計・財政」で作り直せます" : "元のデータは残しています"
+      }`,
+    );
   if (notes.length) toast(notes.join("\n"));
 }
 const railUi = createRailUi({
