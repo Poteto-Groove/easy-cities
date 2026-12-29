@@ -33,8 +33,6 @@ const counts = (rows: readonly StockRow[]) =>
   rows.map(
     ({ label, amount, hint }) => [label, `${fmt(amount)}個`, amount ? hint : undefined] as const,
   );
-const LOCKED =
-  '<p class="stock-alert">在庫データを読めないため、在庫の計算を止めています。街はそのまま遊べます。</p>';
 
 /** 工場と商店の確認欄、都市統計の在庫の欄、読めない在庫データの作り直し。 */
 export function createInventoryUi({ world, city, toast, modal, closeModal }: Host) {
@@ -47,6 +45,16 @@ export function createInventoryUi({ world, city, toast, modal, closeModal }: Hos
     const { engine, stockReport } = city();
     return { map: engine.state.map, inventory: engine.inventory, report: stockReport };
   };
+  /** 在庫データを読めない間の案内。破産後は見るだけにし、作り直すボタンを出さない。 */
+  const locked = (button: string) =>
+    city().canRebuildInventory
+      ? `<p class="stock-alert">在庫データを読めないため、在庫の計算を止めています。街はそのまま遊べます。</p>
+        <button id="${button}">在庫を作り直す</button>`
+      : `<p class="stock-alert">在庫データを読めないため、在庫の計算を止めています。破産した街では作り直せません。元のデータは残しています。</p>`;
+  function onRebuild(button: string, back: () => void, done: () => void) {
+    const found = document.getElementById(button);
+    if (found) found.onclick = () => rebuild(back, done);
+  }
   function close() {
     target = null;
     panel.hidden = true;
@@ -59,7 +67,7 @@ export function createInventoryUi({ world, city, toast, modal, closeModal }: Hos
     const { name, stock, last } = view;
     el("stock-title").textContent = name;
     const html = !stock
-      ? `${LOCKED}<button id="stock-rebuild">在庫を作り直す</button>`
+      ? locked("stock-rebuild")
       : `${list([["在庫", `${fmt(stock.amount)} / ${fmt(stock.storage)}個`]])}
         <h3>前月の結果${last ? `（${last.month}）` : ""}</h3>
         ${
@@ -69,17 +77,21 @@ export function createInventoryUi({ world, city, toast, modal, closeModal }: Hos
         }`;
     // 中のボタンのフォーカスを失わないよう、変わったときだけ書き直す。
     if (html !== shown || panel.hidden) body.innerHTML = shown = html;
-    if (!stock) el("stock-rebuild").onclick = () => rebuild(closeModal);
+    onRebuild("stock-rebuild", closeModal, () => {
+      closeModal();
+      toast("在庫を作り直しました。次の月次更新から動きます");
+    });
     panel.hidden = false;
   }
 
   /** 都市統計に入れる在庫の欄。表示したら bindSummary を呼ぶ。 */
   function summary(): string {
     const view = viewCity(source());
-    if (!view)
-      return `<h3>日用品の在庫</h3>${LOCKED}<button id="stock-rebuild-city">在庫を作り直す</button>`;
+    // 作り直しの確認から戻ったときに、この欄へ移る。
+    const title = '<h3 id="stock-summary" tabindex="-1">日用品の在庫</h3>';
+    if (!view) return `${title}${locked("stock-rebuild-city")}`;
     const { factories, fullFactories, shops, emptyShops, last } = view;
-    return `<h3>日用品の在庫</h3><p>${NO_EFFECT}</p>
+    return `${title}<p>${NO_EFFECT}</p>
       ${list([
         ["満庫の工場", `${fmt(fullFactories)} / ${fmt(factories)}か所`],
         ["在庫が空の商店", `${fmt(emptyShops)} / ${fmt(shops)}か所`],
@@ -87,13 +99,16 @@ export function createInventoryUi({ world, city, toast, modal, closeModal }: Hos
       <p>前月の結果${last ? `（${last.month}）` : ""}</p>
       ${last ? list(counts(last.rows)) : `<p>${NO_REPORT}</p>`}`;
   }
-  function bindSummary(back: () => void) {
-    const button = document.getElementById("stock-rebuild-city");
-    if (button) button.onclick = () => rebuild(back);
+  function bindSummary(stats: () => void) {
+    const back = () => {
+      stats();
+      el("stock-summary").focus();
+    };
+    onRebuild("stock-rebuild-city", back, back);
   }
 
-  /** 失うデータを示し、確かめてから作り直す。それまでは何も変えない。 */
-  function rebuild(back: () => void) {
+  /** 失うデータを示し、確かめてから作り直す。それまでは何も変えない。終わったら元の画面に戻す。 */
+  function rebuild(back: () => void, done: () => void) {
     modal(
       "在庫を作り直しますか？",
       `<p>今の街にある商店は開業時と同じ在庫、工場は空の倉庫から始めます。次の月次更新から在庫が動きます。建物、人口、資金は変わりません。</p>
@@ -103,13 +118,12 @@ export function createInventoryUi({ world, city, toast, modal, closeModal }: Hos
     el("back").onclick = back;
     el("back").focus();
     el("ok").onclick = () => {
-      city().rebuildInventory();
-      closeModal();
+      if (!city().rebuildInventory()) return back();
       // 番号が付いたので、開いていた確認欄は同じ場所を選び直す。
       if (target) target = targetAt(source(), target.x, target.z);
       if (target) refresh();
       else close();
-      toast("在庫を作り直しました。次の月次更新から動きます");
+      done();
     };
   }
 

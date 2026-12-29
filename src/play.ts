@@ -27,6 +27,7 @@ import { deniedRiders } from "./rail-usage";
 import { createRailUi } from "./rail-ui";
 import { createInventoryUi } from "./inventory-ui";
 import { monthText } from "./inventory-view";
+import { nearPress } from "./press";
 
 const el = (id: string) => document.getElementById(id) as HTMLElement;
 const canvas = el("gameCanvas") as HTMLCanvasElement;
@@ -592,7 +593,7 @@ canvas.onpointermove = (e) => {
   if (drag && drag.mode !== "build") {
     // 駅や建物を押すときの小さな手ぶれでは、地図を動かさない。
     const pressing = railUi.open || drag.mode === "pan";
-    if (pressing && drag.still && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;
+    if (pressing && drag.still && nearPress(drag, { x: e.clientX, y: e.clientY })) return;
     drag.still = false;
     if (drag.mode === "rotate") {
       world.angle -= (e.clientX - drag.x) * 0.007;
@@ -631,7 +632,9 @@ canvas.onpointermove = (e) => {
 };
 canvas.onpointerup = (e) => {
   if (drag?.mode === "build" && type !== null && !state().gameOver) build(drag.a, cell(e), type);
-  if (drag?.mode === "pan" && drag.still && e.button === 0) {
+  // 途中の移動が届かないこともあるため、離した位置も確かめる。
+  const clicked = drag?.still && nearPress(drag, { x: e.clientX, y: e.clientY });
+  if (drag?.mode === "pan" && clicked && e.button === 0) {
     // 路線パネルを開いている間は、路線の操作を優先する。
     if (!railUi.open) {
       if (active < 0) stockUi.click(e.clientX, e.clientY);

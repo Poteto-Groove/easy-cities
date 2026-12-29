@@ -260,12 +260,18 @@ export class City {
 
   /**
    * 読めなかった在庫データを捨て、今の地図から作り直して更新を再開する。
-   * 元のデータは、次の保存で上書きされて消える。
+   * 元のデータは、次の保存で上書きされて消える。作り直したら true。
    */
-  rebuildInventory(): void {
-    if (!this.inventoryLocked) return;
+  rebuildInventory(): boolean {
+    if (!this.canRebuildInventory) return false;
     this.engine.inventory = createInventory(this.engine.state.map);
     this.foreignInventory = undefined;
+    return true;
+  }
+
+  /** 破産後は月次更新が再開しないため、作り直しても元のデータを失うだけになる。 */
+  get canRebuildInventory(): boolean {
+    return this.inventoryLocked && !this.engine.state.gameOver;
   }
 
   /** 下書きを今の都市で検証し、成り立つときだけ建設費を払って反映する。 */
