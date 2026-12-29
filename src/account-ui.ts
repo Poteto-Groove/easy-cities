@@ -321,7 +321,10 @@ export function createAccountUi(host: Host) {
   const accountKey = ({ account: id, providers }: Me) => `${id} ${providers.join()}`;
   let opened: () => boolean = () => false;
 
-  function account({ providers }: Me, note = ""): void {
+  function account({ account: who, providers }: Me, note = ""): void {
+    // 開いている間に別の人に替わったら、その人の街やログイン先を操作させない。
+    const own = (run: () => void) => () =>
+      sync.me && sync.me.account !== who ? void open(reasonText("account-changed")) : run();
     lastStatus = statusHtml();
     const missing = PROVIDERS.filter((id) => !providers.includes(id));
     const only = providers.length === 1;
@@ -346,13 +349,14 @@ export function createAccountUi(host: Host) {
       <p><button id="logout">ログアウト</button> <button id="delete-cloud">クラウドの街を消す</button> <button id="leave">退会</button></p>`,
     );
     bindStatus();
-    bindProviders(missing, "link", (id) => `link:${id}`);
     el("back").onclick = host.menu;
-    el("history").onclick = () => void history();
-    for (const id of providers) el(`unlink-${id}`).onclick = () => unlink(id);
-    el("logout").onclick = logout;
-    el("delete-cloud").onclick = deleteCloud;
-    el("leave").onclick = leave;
+    el("history").onclick = own(() => void history());
+    for (const id of providers) el(`unlink-${id}`).onclick = own(() => unlink(id));
+    for (const id of missing)
+      el(`go-${id}`).onclick = own(() => leaveFor(id, "link", `link:${id}`));
+    el("logout").onclick = own(logout);
+    el("delete-cloud").onclick = own(deleteCloud);
+    el("leave").onclick = own(leave);
   }
 
   /** 操作に失敗したとき。アカウントが替わったか期限が切れたら、開き直す。 */

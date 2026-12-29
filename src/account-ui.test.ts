@@ -590,4 +590,30 @@ describe("見せた後で変わったとき", () => {
     expect(view.text()).toContain("まだ消していません");
     expect((await world.saves("a"))[0].money).toBe(9000);
   });
+
+  test("アカウントの画面を開いている間に別の人に替わったら、その人の街を操作させない", async () => {
+    const { world, line, view } = await signedIn(2);
+    await world.elsewhere("b", town(7000));
+    for (const id of [
+      "delete-cloud",
+      "leave",
+      "logout",
+      "history",
+      "unlink-google",
+      "go-discord",
+    ]) {
+      await line.login("a");
+      await view.page.sync.refresh();
+      await account(view);
+      await line.login("b");
+      await view.page.sync.refresh();
+      line.take();
+      await view.click(id);
+      expect(view.title()).toBe("アカウント");
+      expect(view.text()).toContain("別のアカウントに替わりました");
+      expect(line.take()).toEqual(["GET /me"]);
+      expect(view.gone).toEqual([]);
+    }
+    expect((await world.saves("b"))[0].money).toBe(7000);
+  });
 });

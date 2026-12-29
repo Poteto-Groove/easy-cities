@@ -646,8 +646,8 @@ export class City {
       // 壊れたデータは、下で文字列のまま扱う。
     }
     // ひも付けは、いつも最後に書く。
-    const at = unreadable.lastIndexOf(',"cloud":{"account":');
-    return at < 0 ? unreadable : `${unreadable.slice(0, at)}}`;
+    const at = unreadable.lastIndexOf('"cloud":');
+    return at < 0 ? unreadable : `${unreadable.slice(0, at).replace(/,$/, "")}}`;
   }
 
   private static parse(raw: string): City | null {

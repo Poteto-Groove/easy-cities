@@ -1121,10 +1121,13 @@ describe("ひも付けが壊れているとき", () => {
 
   test("途中で切れた保存を書き出すときも、ひも付けを入れない", async () => {
     const { storage, world, line } = await synced();
-    storage.items.set(KEY, (storage.items.get(KEY) ?? "").slice(0, -1));
-    void new Page(world, line);
-    expect(City.unreadable).toContain('"cloud"');
-    expect(City.unreadableFile).not.toContain('"cloud"');
-    expect(JSON.parse(City.unreadableFile ?? "")).toMatchObject({ state: { money: 1000 } });
+    const raw = storage.items.get(KEY) ?? "";
+    for (const broken of [raw.slice(0, -1), raw.replace(',"cloud"', '"cloud"')]) {
+      storage.items.set(KEY, broken);
+      void new Page(world, line);
+      expect(City.unreadable).toContain('"cloud"');
+      expect(City.unreadableFile).not.toContain('"cloud"');
+      expect(JSON.parse(City.unreadableFile ?? "")).toMatchObject({ state: { money: 1000 } });
+    }
   });
 });
