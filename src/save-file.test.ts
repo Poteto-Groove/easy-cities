@@ -95,8 +95,14 @@ describe("セーブファイル", () => {
     place("station", 10, 10);
     place("school", 14, 10);
     place("police", 18, 10);
+    // 客の来ない店は育たないため、店の前に道路を通し、向かいに住宅を並べる。
+    for (let z = 20; z < 50; z += 3) {
+      state.map[z].fill(TileType.ROAD, 10, 50);
+      state.map[z + 1].fill(TileType.RESIDENTIAL_L2, 10, 50);
+    }
+    city.engine.calculatePopulation();
     state.buildMode = "commercial";
-    for (let z = 20; z < 50; z++) for (let x = 10; x < 50; x++) city.engine.build(x, z);
+    for (let z = 19; z < 49; z += 3) for (let x = 10; x < 50; x++) city.engine.build(x, z);
     const next = (from: City, seed: number) => {
       // 設備のない街では店が育つ確率が低いので、乱数を小さくして育つ店を増やす。
       const random = mulberry32(seed);

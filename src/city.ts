@@ -16,6 +16,7 @@ import {
   createInventory,
   INVENTORY_VERSION,
   readInventory,
+  salesFactors,
   writeInventory,
   type MonthReport,
 } from "./inventory";
@@ -166,6 +167,8 @@ export class City {
   private foreignRail: unknown = undefined;
   /** 直近の月の在庫の動き。保存しないため、読み込んだ直後は次の月次処理まで null。 */
   stockReport: MonthReport | null = null;
+  /** 直近の月に欠品で減った税収（円、税率の補正後）。stockReport と同じく、分からない間は null。 */
+  lostSalesTax: number | null = null;
   /** 読めない在庫データ。残したまま保存し、在庫の更新を止める。 */
   private foreignInventory: unknown = undefined;
 
@@ -243,7 +246,7 @@ export class City {
     this.growStreets();
     // 前月に出荷したトラックの負荷を含む。決まった混雑を、今月の出荷にも使う。
     const { factors, jams, flows, levels } = this.commute();
-    // 成長後の能力は翌月から使う。売上と欠品は、街の成長と収支に使わない。
+    // 成長後の能力は翌月から使う。
     const { inventory, canDevelop } = this.engine;
     const stocks =
       inventory &&
@@ -255,6 +258,8 @@ export class City {
         month: s.month,
       });
     this.engine.housingFactors = factors;
+    // 売れ行きは、同じ月の店の成長と決算に使う。在庫を読めない月に、前の月の分を残さない。
+    this.engine.salesFactors = inventory && stocks ? salesFactors(inventory, stocks) : undefined;
     this.engine.grow();
     const opening = s.money;
     this.engine.monthlyUpdate();
@@ -265,6 +270,7 @@ export class City {
     // 基本税率・標準予算での月次決算を政策適用後の値に置き換える。
     const report = s.lastReport;
     report.revenue = Math.round(report.revenue * taxFactor);
+    this.lostSalesTax = stocks ? Math.round(this.engine.lostSalesTax * taxFactor) : null;
     // 容量を超えた幹線は傷みが早く、維持費が余分にかかる。
     const wear = jams.trunk * COMMUTE_MODEL.jamUpkeep;
     // 今月焼失した駅の線路は、駅そのものと同じく含めない。

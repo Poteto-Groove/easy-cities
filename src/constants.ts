@@ -424,7 +424,7 @@ export const COMMUTE_MODEL = {
   jamUpkeep: 20, // 容量を超えた幹線1マスに加わる月間維持費
 };
 
-// 日用品の在庫。個数はすべて月あたり。売上と欠品は、街の成長と収支に使わない。
+// 日用品の在庫。個数はすべて月あたり。欠品した割合だけ、店の税と、育つ確率が減る。
 export const INVENTORY_MODEL = {
   factory: { perJob: 10, storageMonths: 6 }, // 求人1人あたりの月産と、倉庫に入る月数
   shop: { perJob: 10, storageMonths: 2 }, // 求人1人あたりの月販と、開業時の在庫・保管上限の月数

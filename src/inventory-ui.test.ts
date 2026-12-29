@@ -232,6 +232,68 @@ describe("配送の表示", () => {
     expect(text).toMatch(/前月の結果.*出荷60個.*トラック3台.*返送0個.*返送の廃棄0個/s);
   });
 
+  test("商店の確認欄に税収の割合を示し、何も売れない0%でも理由を添える", () => {
+    const { city, ui, map, click, panel } = town();
+    map[9].fill(T.RESIDENTIAL_L1, 15, 19); // 商店の近くの40人
+    const note = '<dd class="stock-hint">欠品した分だけ税が減り、店が育ちにくくなります</dd>';
+    click(SHOP);
+    expect(plain(panel())).not.toContain("税収");
+    const stock = (amount: number) => {
+      for (const business of city.engine.inventory?.businesses.values() ?? [])
+        if (business.kind === "shop") business.stock = amount;
+      if (city.engine.inventory) city.engine.inventory.transit = [];
+      city.tick();
+      ui.refresh();
+      return panel();
+    };
+    // 月に40個を買いに来る。
+    const full = stock(100);
+    expect(plain(full)).toContain("税収（満額に対して）100%");
+    expect(full).not.toContain(note);
+    expect(plain(stock(10))).toContain("税収（満額に対して）25%欠品した分だけ");
+    const none = stock(0);
+    expect(plain(none)).toContain("税収（満額に対して）0%欠品した分だけ");
+    expect(none).toContain(note);
+    click(FACTORY);
+    expect(plain(panel())).not.toContain("税収");
+  });
+
+  test("客の来ない商店には、育たないことと対策を示す", () => {
+    // 住宅は、道路沿い8マスより遠い。
+    const { city, click, panel } = town();
+    city.tick();
+    click(SHOP);
+    expect(plain(panel())).toContain(
+      "税収（満額に対して）100%客が来ないため、店は育ちません。近くに住宅を増やしましょう",
+    );
+  });
+
+  test("都市統計に、欠品の影響の説明と、前月に減った税収を示す", () => {
+    const { city, map, stats, modal } = town();
+    map[9].fill(T.RESIDENTIAL_L1, 15, 19);
+    stats();
+    const before = plain(modal()?.body);
+    expect(before).toContain(
+      "欠品した商店は、その分だけ税が減り、育ちにくくなります。トラックは道路を混ませます",
+    );
+    expect(before).not.toContain("影響しません");
+    expect(before).toContain("次の月次更新後に表示");
+    expect(before).not.toContain("欠品で減った税収");
+    for (const business of city.engine.inventory?.businesses.values() ?? []) business.stock = 0;
+    city.tick();
+    stats();
+    expect(city.lostSalesTax).toBeGreaterThan(0);
+    expect(plain(modal()?.body)).toContain(`欠品で減った税収${city.lostSalesTax}円`);
+  });
+
+  test("在庫データを読めない街の都市統計には、減った税収を出さない", () => {
+    const { city, stats, modal } = open();
+    city.tick();
+    stats();
+    expect(plain(modal()?.body)).toContain("在庫データを読めない");
+    expect(plain(modal()?.body)).not.toContain("欠品で減った税収");
+  });
+
   test("開く、描き直す、閉じるだけでは、在庫も輸送中の商品も変わらない", () => {
     const { city, ui, map, stats, click, ledger } = town();
     city.tick();

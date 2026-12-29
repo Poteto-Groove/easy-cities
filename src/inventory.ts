@@ -1,4 +1,5 @@
 import { roadAccess, type CommuteFlow, type CommuteSite } from "./commute";
+import type { SalesFactors } from "./engine";
 import {
   DELIVERY_MODEL,
   INVENTORY_MODEL,
@@ -47,6 +48,8 @@ export type Leftover = "road" | "staff" | "power" | "late" | "met";
  */
 export type BusinessMonth = {
   kind: BusinessKind;
+  /** 計算したときに、出入りする道路があったか。なければ客も働き手も来ない。 */
+  road: boolean;
   /** 働き手の到着人数を求人で割った値。0から1。 */
   rate: number;
   /** 稼働率を反映した月の能力。工場はこれより生産が少なければ満庫。 */
@@ -251,6 +254,7 @@ export function runMonth(inventory: Inventory, site: MonthSite, received?: Recei
     const row = blankRow(kind, (received?.opening.get(id) ?? stock) - broughtIn, broughtIn);
     row.arrived = received?.arrived.get(id) ?? 0;
     row.returned = received?.returned.get(id) ?? 0;
+    row.road = road >= 0;
     rows.set(id, row);
     // 台帳と地図がずれた事業所は動かさず、在庫も変えない。保存したデータは読込時の検査で見つかる。
     if (spec?.kind !== kind || !total) continue;
@@ -331,6 +335,34 @@ export function runMonth(inventory: Inventory, site: MonthSite, received?: Recei
   return { month, rows, totals: { ...zeros(), outside, carried, lost, inTransit: 0 } };
 }
 
+/** 来た客のうち、欠品せずに買えた割合。客が来ないか、働き手がいなければ1。税と店の成長に使う。 */
+export function supplyRate({
+  sold,
+  lackOfStock,
+}: Pick<BusinessMonth, "sold" | "lackOfStock">): number {
+  return lackOfStock ? sold / (sold + lackOfStock) : 1;
+}
+
+/**
+ * 今ある商店のマスごとに、税とレベルが上がる確率に掛ける倍率を求める。販売の計算の後、成長の前に呼ぶ。
+ * 客が1人も来なかった店は、税を減らさず、成長だけを止める。
+ */
+export function salesFactors(
+  { businesses, n }: Inventory,
+  { rows }: Pick<MonthReport, "rows">,
+): SalesFactors {
+  const tax = new Float64Array(n * n).fill(1);
+  const growth = new Float64Array(n * n).fill(1);
+  for (const { id, x, z, kind } of businesses.values()) {
+    const row = rows.get(id);
+    if (kind !== "shop" || !row) continue;
+    const at = z * n + x;
+    tax[at] = supplyRate(row);
+    growth[at] = row.demand ? tax[at] : 0;
+  }
+  return { tax, growth };
+}
+
 const zeros = () => ({
   power: 0,
   opening: 0,
@@ -355,6 +387,7 @@ const blankRow = (kind: BusinessKind, opening: number, broughtIn: number): Busin
   staffed: 0,
   destinations: 0,
   leftover: null,
+  road: false,
   shortage: null,
   ...zeros(),
   opening,

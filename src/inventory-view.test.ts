@@ -3,7 +3,14 @@ import { City } from "./city";
 import type { CommuteFlow } from "./commute";
 import { POPULATION_TABLE, TileType as T } from "./constants";
 import { runDelivery } from "./delivery";
-import { closeBusiness, closeMonth, createInventory, runMonth, type Inventory } from "./inventory";
+import {
+  closeBusiness,
+  closeMonth,
+  createInventory,
+  runMonth,
+  type BusinessMonth,
+  type Inventory,
+} from "./inventory";
 import {
   monthText,
   targetAt,
@@ -48,10 +55,11 @@ function ledger(city: City): Inventory {
   if (!inventory) throw new Error("在庫が止まっています");
   return inventory;
 }
-const sourceOf = ({ engine, stockReport }: City): StockSource => ({
+const sourceOf = ({ engine, stockReport, lostSalesTax }: City): StockSource => ({
   map: engine.state.map,
   inventory: engine.inventory,
   report: stockReport,
+  lostTax: lostSalesTax,
 });
 function stubStorage(raw?: string) {
   const items = new Map<string, string>(raw === undefined ? [] : [[KEY, raw]]);
@@ -243,6 +251,78 @@ describe("確認欄", () => {
       [5, N],
     ])
       expect(targetAt(source, x, z)).toBeNull();
+  });
+});
+
+describe("商店の税収（満額に対して）", () => {
+  const SHORT = "欠品した分だけ税が減り、店が育ちにくくなります";
+  const QUIET = "客が来ないため、店は育ちません。近くに住宅を増やしましょう";
+  /** 前月の結果だけを書き換えた商店。 */
+  function shown(change: Partial<BusinessMonth>, tile: number = T.COMMERCIAL_L1) {
+    const { map, source, step } = example(30);
+    step(1);
+    map[9][10] = tile;
+    const target = targetAt(source, 10, 9);
+    const row = source.report?.rows.get(target?.id ?? 0);
+    if (!target || !row) throw new Error("商店がありません");
+    Object.assign(row, change);
+    return viewBusiness(source, target)?.last?.tax;
+  }
+
+  test("供給率を1%単位に切り捨て、1個でも売れれば1%以上とする", () => {
+    const percent = (sold: number, lackOfStock: number) =>
+      shown({ demand: sold + lackOfStock, sold, lackOfStock });
+    expect(percent(999, 1)).toEqual({ percent: 99, note: SHORT });
+    expect(percent(4, 996)).toEqual({ percent: 1, note: SHORT });
+    expect(percent(0, 20)).toEqual({ percent: 0, note: SHORT });
+    expect(percent(20, 0)).toEqual({ percent: 100, note: "" });
+    expect(percent(60, 40)).toEqual({ percent: 60, note: SHORT });
+    // 割り切れる割合は、計算の誤差で1%少なくならない。
+    for (let sold = 1; sold < 100; sold++) expect(percent(sold, 100 - sold)?.percent).toBe(sold);
+  });
+
+  test("客が来ない店は100%のまま、育たないことを伝える。広さと人手が足りない分は減らさない", () => {
+    expect(shown({ demand: 0, sold: 0, lackOfStaff: 0 })).toEqual({ percent: 100, note: QUIET });
+    expect(shown({ demand: 70, sold: 0, lackOfShops: 20, lackOfStaff: 50 })).toEqual({
+      percent: 100,
+      note: "",
+    });
+  });
+
+  test("最大レベルの店には、成長の説明を出さない", () => {
+    const short = { demand: 100, sold: 60, lackOfStock: 40 };
+    const quiet = { demand: 0, sold: 0, lackOfStaff: 0 };
+    expect(shown(short, T.COMMERCIAL_L3)?.note).toBe(SHORT);
+    expect(shown(short, T.COMMERCIAL_L4)?.note).toBe("欠品した分だけ税が減ります");
+    expect(shown(quiet, T.COMMERCIAL_L4)?.note).toBe("客が来ません。近くに住宅を増やしましょう");
+  });
+
+  test("道路のない店には、住宅ではなく道路を勧める。道路は月の計算をしたときの有無で決める", () => {
+    const { map, inventory, source, step, shop } = example(30);
+    step(1);
+    expect(shop()?.last?.tax?.note).toBe("");
+    map[10].fill(T.EMPTY, 8, 24);
+    expect(shop()?.last?.tax?.note).toBe("");
+    // 道路がなければ、通勤の流れもない。
+    source.report = closeMonth(inventory, runMonth(inventory, { map, flows: [], month: 2 }));
+    // 道路を通し直しても、次の月までは前月の理由を示す。
+    map[10].fill(T.ROAD, 8, 24);
+    expect(shop()?.last?.tax).toEqual({
+      percent: 100,
+      note: "道路がなく、客が来ないため、店は育ちません。店の近くまで道路を通しましょう",
+    });
+    map[9][10] = T.COMMERCIAL_L4;
+    expect(shop()?.last?.tax?.note).toBe(
+      "道路がなく、客が来ません。店の近くまで道路を通しましょう",
+    );
+  });
+
+  test("工場と、月報のない間は出さない", () => {
+    const { step, shop, factory } = example(30);
+    expect(shop()?.last).toBeNull();
+    step(1);
+    expect(factory()?.last?.tax).toBeNull();
+    expect(shop()?.last?.tax).toEqual({ percent: 100, note: "" });
   });
 });
 
@@ -470,6 +550,19 @@ describe("都市統計", () => {
       expect(rows.うち店が足りない + rows.うち人手不足 + rows.うち欠品).toBe(rows.買えなかった);
       expect(rows.生産).toBe(city.stockReport?.totals.produced);
     }
+  });
+
+  test("前月に欠品で減った税収を、円で示す", () => {
+    const city = new City(true, "small");
+    const lost = () =>
+      viewCity(sourceOf(city))?.last?.rows.find(({ label }) => label === "欠品で減った税収");
+    expect(viewCity(sourceOf(city))?.last).toBeNull();
+    city.tick();
+    expect(lost()).toMatchObject({ amount: 0, unit: "円" });
+    for (const business of ledger(city).businesses.values()) business.stock = 0;
+    city.tick();
+    expect(city.lostSalesTax).toBeGreaterThan(0);
+    expect(lost()).toMatchObject({ amount: city.lostSalesTax, unit: "円" });
   });
 
   test("満庫の工場と在庫が空の商店を、今の在庫と上限で数える", () => {

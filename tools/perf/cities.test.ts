@@ -86,6 +86,40 @@ describe("比較用の都市", () => {
   });
 });
 
+/** 店の売れ行きを、税収と店の成長に渡さない。何度呼んでもよい。 */
+const ignoreSales = (city: City) => {
+  Object.defineProperty(city.engine, "salesFactors", {
+    configurable: true,
+    get: () => undefined,
+    set: () => {},
+  });
+  return city;
+};
+const hash = async (city: City) => (await digest(outcome(city))).slice(0, 16);
+
+describe("売れ行きを反映しない都市との比較", () => {
+  /** 売れ行きを反映する前（4073739）の、12か月後の照合値。先頭16桁。 */
+  const BEFORE: Record<string, string> = {
+    "initial-64": "6285b76e110f1e51",
+    "initial-128": "526d5d6fab660098",
+    "initial-256": "4b38b983e8b49e0c",
+    "dense-64": "2bfbb29dbf6e3a2d",
+    "dense-128": "ee891e64b765bb75",
+    "dense-256": "6ca024c606f1729e",
+  };
+
+  test.each(FIXTURES)(
+    "$id は、店の売れ行きを渡さなければ12か月後も導入前と一致する",
+    { timeout: 30_000 },
+    async (spec) => {
+      const { saved } = createFixture(spec);
+      const city = play(saved, (each) => ignoreSales(each).tick());
+      expect(await hash(city)).toBe(BEFORE[spec.id]);
+      expect(city.lostSalesTax).toBe(0);
+    },
+  );
+});
+
 describe("配送のない都市との比較", () => {
   /** 自動配送を入れる前（c7fe1a7）の、開始時と12か月後の照合値。先頭16桁。 */
   const BEFORE: Record<string, [start: string, end: string]> = {
@@ -96,17 +130,17 @@ describe("配送のない都市との比較", () => {
     "dense-128": ["9b82171bb3f69f78", "762b1b06833f9bd6"],
     "dense-256": ["fd75280789aafa82", "d2f92c77fc81021e"],
   };
-  /** 在庫と配送は動かしたまま、トラックの負荷だけを通勤に渡さない。 */
+  /** 在庫と配送は動かしたまま、トラックの負荷を通勤に、店の売れ行きを税収と成長に渡さない。 */
   const ignoreTrucks = (city: City) => {
+    ignoreSales(city);
     const { engine } = city;
     city.commute = (rail = engine.rail) =>
       planCommute({ map: engine.state.map, allowed: engine.canDevelop, rail });
     return city;
   };
-  const hash = async (city: City) => (await digest(outcome(city))).slice(0, 16);
 
   test.each(FIXTURES)(
-    "$id は、トラックの負荷を渡さなければ12か月後も導入前と一致する",
+    "$id は、トラックの負荷と店の売れ行きを渡さなければ12か月後も導入前と一致する",
     { timeout: 30_000 },
     async (spec) => {
       const { saved } = createFixture(spec);

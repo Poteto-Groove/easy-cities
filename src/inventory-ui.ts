@@ -1,13 +1,14 @@
 import type { City } from "./city";
 import {
-  NO_EFFECT,
   NO_REPORT,
+  SALES_EFFECT,
   targetAt,
   viewBusiness,
   viewCity,
   viewCityDelivery,
   viewDelivery,
   type DeliveryReason,
+  type ShopTax,
   type StockRow,
   type StockSource,
   type StockTarget,
@@ -37,6 +38,9 @@ const counts = (rows: readonly StockRow[]) =>
     ({ label, amount, unit = "個", hint }) =>
       [label, `${fmt(amount)}${unit}`, amount ? hint : undefined] as const,
   );
+/** 商店の税収の割合。0%でも説明を添えるため、個数の行と分ける。 */
+const tax = (shop: ShopTax | null) =>
+  shop ? [["税収（満額に対して）", `${shop.percent}%`, shop.note] as const] : [];
 /** 配送の理由。困りごとでなければ、警告の色にしない。 */
 const reasonNote = (reason: DeliveryReason | null | undefined) =>
   reason
@@ -51,9 +55,15 @@ export function createInventoryUi({ world, city, toast, modal, closeModal }: Hos
   let shown = "";
 
   const source = (): StockSource => {
-    const { engine, stockReport } = city();
+    const { engine, stockReport, lostSalesTax } = city();
     const { state, canDevelop, inventory } = engine;
-    return { map: state.map, allowed: canDevelop, inventory, report: stockReport };
+    return {
+      map: state.map,
+      allowed: canDevelop,
+      inventory,
+      report: stockReport,
+      lostTax: lostSalesTax,
+    };
   };
   /** 在庫データを読めない間の案内。破産後は見るだけにし、作り直すボタンを出さない。 */
   const locked = (button: string) =>
@@ -89,6 +99,7 @@ export function createInventoryUi({ world, city, toast, modal, closeModal }: Hos
             ? list([
                 ["稼働率", `${last.rate}%`, last.note],
                 ...counts(last.rows),
+                ...tax(last.tax),
                 ...counts(delivery?.last?.rows ?? []),
               ]) + reasonNote(delivery?.last?.reason)
             : `<p>${NO_REPORT}</p>`
@@ -110,7 +121,7 @@ export function createInventoryUi({ world, city, toast, modal, closeModal }: Hos
     if (!view) return `${title}${locked("stock-rebuild-city")}`;
     const { factories, fullFactories, shops, emptyShops, last } = view;
     const delivery = viewCityDelivery(source());
-    return `${title}<p>${NO_EFFECT}</p>
+    return `${title}<p>${SALES_EFFECT}</p>
       ${list([
         ["満庫の工場", `${fmt(fullFactories)} / ${fmt(factories)}か所`],
         ["在庫が空の商店", `${fmt(emptyShops)} / ${fmt(shops)}か所`],
