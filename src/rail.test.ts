@@ -505,3 +505,28 @@ describe("保存と復元", () => {
     expect(read().rail).toEqual(future);
   });
 });
+
+test.each([
+  ["1本が長すぎる", 5, 2000],
+  ["1本は短くても、数が多すぎる", 200, 58],
+])("往復を重ねた線路は、%sと展開せずに捨て、正しい線路を残す", (_, count, turns) => {
+  const good = JSON.parse(JSON.stringify(writeRail(fiveRail())));
+  const plain = readRail(good, fiveMap());
+  const [from, to] = [p(2, 2), p(10, 2)];
+  const path = [from, ...Array.from({ length: turns }, (_, i) => p(i % 2 ? 2 : 62, 2)), to];
+  const ids = Array.from({ length: count }, (_, i) => 1000 + i);
+  const raw = {
+    ...good,
+    tracks: [...good.tracks, ...ids.map((id) => ({ id, from, to, via: [], path }))],
+    lines: [
+      ...good.lines,
+      ...ids.map((id) => ({ id, name: `${id}`, stops: [from, to], tracks: [id], service: 0 })),
+    ],
+  };
+  // 折れ線の展開では、線分ごとに向きを2回求める。すべて展開すると2万回を超える。
+  const sign = vi.spyOn(Math, "sign");
+  const { rail, dropped } = readRail(raw, fiveMap());
+  expect(sign.mock.calls.length).toBeLessThan(4000);
+  expect([rail.tracks, rail.lines]).toEqual([plain.rail.tracks, plain.rail.lines]);
+  expect(dropped).toMatchObject({ tracks: count, lines: count });
+});

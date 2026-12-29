@@ -2,8 +2,8 @@ import type { City } from "./city";
 import type { MapSize } from "./constants";
 import { monthText } from "./inventory-view";
 
-/** 街1つで1MBほど。大きすぎるファイルで画面を止めないよう、読む前に断る。 */
-export const MAX_FILE_BYTES = 20 * 1024 * 1024;
+/** 大きな街でも1MBに届かない。大きすぎるファイルで画面を止めないよう、読む前に断る。 */
+export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 export const FILE_FAULTS = {
   newer:
     "新しい版のゲームで作られたファイルです。ページを再読み込みして、もう一度お試しください。今の街は変わっていません。",

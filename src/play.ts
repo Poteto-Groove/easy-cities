@@ -323,9 +323,14 @@ function offer(next: City, title: string, label: string, note: string) {
   };
   el("back").onclick = menu;
   el("swap").onclick = () => {
-    if (City.swap(city, next)) return change();
+    const { done, lost } = City.swap(city, next);
+    if (done) return change();
     el("swap-error").innerHTML =
-      '空き容量が足りないなどの理由で、今の街を残せませんでした。先に都市メニューの「ファイルに保存」で残してください。<br><button id="force">今の街を残さずに替える</button>';
+      `空き容量が足りないなどの理由で、街を替えられませんでした。先に都市メニューの「ファイルに保存」で、今の街を残してください。
+      ${lost === undefined ? "" : '<br>以前に残した街が、ブラウザから消えました。今ならファイルに残せます。<br><button id="lost">以前の街をファイルに保存</button>'}
+      <br><button id="force">今の街を残さずに替える</button>`;
+    if (lost !== undefined)
+      el("lost").onclick = () => download(lost, "easy-cities-3d-previous.json");
     el("force").onclick = () => {
       change();
       if (!City.saveBlocked) save();
@@ -402,7 +407,7 @@ function menu() {
   };
   el("export").onclick = () => {
     download(city.toFile(new Date()), fileName(state().month));
-    toast("街をファイルに保存しました");
+    toast("ファイルのダウンロードを始めました");
   };
   const picker = el("file") as HTMLInputElement;
   el("import").onclick = () => picker.click();

@@ -35,7 +35,7 @@ function grown(size: "small" | "medium" | "large", months: number, money: number
 type FileData = {
   version?: number;
   city?: {
-    state: { version: number; map: number[] };
+    state: { version: unknown; month: unknown; map: number[] };
     rail: { version: number };
     inventory: { version: number };
   };
@@ -118,8 +118,18 @@ describe("セーブファイル", () => {
       ["地図が欠けている", edit((f) => f.city?.state.map.pop()), "broken"],
       ["知らない建物", edit((f) => f.city?.state.map.fill(999, 0, 1)), "broken"],
       ["小数の建物", edit((f) => f.city?.state.map.fill(1.5, 0, 1)), "broken"],
+      ...[1.5, -1, 1e300].map((month): [string, string, "broken"] => [
+        `年月が ${month}`,
+        edit(({ city }) => city && (city.state.month = month)),
+        "broken",
+      ]),
+      ...["3", null, 1.5, 0, -1, 99.5].map((version): [string, string, "broken"] => [
+        `街の版が ${version}`,
+        edit(({ city }) => city && (city.state.version = version)),
+        "broken",
+      ]),
       ["ファイルの版が新しい", edit((f) => (f.version = 2)), "newer"],
-      ["街の版が新しい", edit(({ city }) => city && city.state.version++), "newer"],
+      ["街の版が新しい", edit(({ city }) => city && (city.state.version = 99)), "newer"],
       ["鉄道の版が新しい", edit(({ city }) => city && city.rail.version++), "newer"],
       ["在庫の版が新しい", edit(({ city }) => city && city.inventory.version++), "newer"],
     ];
@@ -149,13 +159,13 @@ describe("街の入れ替え", () => {
     const [first, second] = [grown("small", 1, 1111), grown("medium", 2, 2222)];
     first.save();
     expect([City.hasPrevious, City.previous()]).toEqual([false, null]);
-    expect(City.swap(first, second)).toBe(true);
+    expect(City.swap(first, second)).toEqual({ done: true });
     const [stored, kept] = [City.load(), City.previous()];
     if (!stored || !kept) throw new Error("街がありません");
     expect(contents(stored)).toEqual(contents(second));
     expect(contents(kept)).toEqual(contents(first));
 
-    expect(City.swap(stored, kept)).toBe(true);
+    expect(City.swap(stored, kept)).toEqual({ done: true });
     expect(City.load()?.engine.state.money).toBe(1111);
     expect(City.previous()?.engine.state.money).toBe(2222);
   });
@@ -179,8 +189,18 @@ describe("街の入れ替え", () => {
       city.save();
       const before = new Map(storage.items);
       storage.allow = (key) => key !== refused;
-      expect(City.swap(city, grown("small", 0, 2000))).toBe(false);
+      expect(City.swap(city, grown("small", 0, 2000))).toEqual({ done: false });
       expect(storage.items).toEqual(before);
+    }
+  });
+
+  test("元に戻すこともできなければ、消えた街を書き出せるように返す", () => {
+    for (const older of [undefined, "以前に残した街"]) {
+      const storage = stubStorage(older === undefined ? {} : { [PREVIOUS]: older });
+      let writes = 0;
+      storage.allow = () => ++writes === 1;
+      const result = City.swap(grown("small", 0, 1000), grown("small", 0, 2000));
+      expect(result).toEqual(older === undefined ? { done: false } : { done: false, lost: older });
     }
   });
 
@@ -189,13 +209,13 @@ describe("街の入れ替え", () => {
     storage.locked = true;
     expect(City.hasPrevious).toBe(false);
     expect(City.previous()).toBeNull();
-    expect(City.swap(grown("small", 0, 1), grown("small", 0, 2))).toBe(false);
+    expect(City.swap(grown("small", 0, 1), grown("small", 0, 2))).toEqual({ done: false });
   });
 
   test("読めないデータを守っている間は、そのデータを上書きしない", () => {
     const storage = stubStorage({ [KEY]: "壊れた街" });
     expect(City.load()).toBeNull();
-    expect(City.swap(grown("small", 0, 1000), grown("small", 0, 2000))).toBe(true);
+    expect(City.swap(grown("small", 0, 1000), grown("small", 0, 2000))).toEqual({ done: true });
     expect(storage.items.get(KEY)).toBe("壊れた街");
     expect(City.unreadable).toBe("壊れた街");
     expect(City.previous()?.engine.state.money).toBe(1000);

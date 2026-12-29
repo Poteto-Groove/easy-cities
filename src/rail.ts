@@ -581,6 +581,16 @@ export function readRail(raw: unknown, map: readonly number[][]): RailLoad {
   const taken = new Set<number>();
   const lineIds = new Set<number>();
   const names = new Set<string>();
+  // 往復を重ねた線路の展開で止まらないよう、先に長さを調べる。同じ点を通らない線路は格子点の
+  // 数より短く、線路どうしは重ならないため、正しいデータの合計は 2n² に届かない。
+  // 合計には、壊れた線路が混じっても正しい線路を残せるだけの余裕を持たせる。
+  let room = 8 * sites.n * sites.n;
+  const fits = (track: RailTrack) => {
+    const length = trackLength(track);
+    if (!track.path.every((p) => onGrid(sites.n, p)) || length > room) return false;
+    room -= length;
+    return true;
+  };
   for (const value of rawLines) {
     const stops = isRecord(value) ? readPoints(value.stops) : null;
     const ids = isRecord(value) ? list(value.tracks) : [];
@@ -609,6 +619,7 @@ export function readRail(raw: unknown, map: readonly number[][]): RailLoad {
         !track ||
         !linked ||
         part?.stops.some((p) => samePoint(p, b)) ||
+        !fits(track) ||
         trackFault(sites, track, taken)
       ) {
         dropped.tracks++;

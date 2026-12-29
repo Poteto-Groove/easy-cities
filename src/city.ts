@@ -141,12 +141,16 @@ function isSample(value: unknown): value is Sample {
 const TILES = new Set<unknown>(Object.values(T));
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+const isCount = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && Number(value) >= 0;
 /** 項目の版が、この版のゲームで読めるものより新しいか。 */
 const isNewer = (value: unknown, known: number) =>
-  isObject(value) && typeof value.version === "number" && value.version > known;
+  isObject(value) && isCount(value.version) && value.version > known;
 
 /** セーブファイルを読んだ結果。savedAt は書き出した日時で、分からなければ null。 */
 export type OpenedFile = { city: City; savedAt: Date | null } | { fault: "newer" | "broken" };
+/** 街を替えた結果。lost は、元に戻せずに保存先から消えた「替える前の街」。 */
+export type Swapped = { done: boolean; lost?: string };
 
 export class City {
   readonly engine: GameEngine;
@@ -490,7 +494,7 @@ export class City {
       if (!Number.isNaN(time.getTime())) savedAt = time;
       data = data.city;
     }
-    if (!isObject(data)) return { fault: "broken" };
+    if (!isObject(data) || !isObject(data.state)) return { fault: "broken" };
     // 一部だけ読めずに機能が止まった街へ替えないよう、先に新しい版を断る。
     if (
       isNewer(data.state, SAVE_FORMAT_VERSION) ||
@@ -498,8 +502,15 @@ export class City {
       isNewer(data.inventory, INVENTORY_VERSION)
     )
       return { fault: "newer" };
+    // 鉄道と在庫の版が壊れている街は、ブラウザの保存と同じく、その機能だけを止めて開く。
+    const { version } = data.state;
+    if (version !== undefined && !(isCount(version) && version)) return { fault: "broken" };
     const city = City.restore(data);
-    if (!city?.engine.state.map.every((row) => row.every((tile) => TILES.has(tile))))
+    if (
+      !city ||
+      !isCount(city.engine.state.month) ||
+      !city.engine.state.map.every((row) => row.every((tile) => TILES.has(tile)))
+    )
       return { fault: "broken" };
     return { city, savedAt };
   }
@@ -525,20 +536,25 @@ export class City {
 
   /**
    * 今の街を「替える前の街」として残し、next を保存する。
-   * どちらかを書けなければ、保存先を元に戻して false を返す。
+   * どちらかを書けなければ、保存先を元に戻す。戻せなかった街は、書き出せるように返す。
    * 読めないデータを守って保存を止めている間は、今の街を残すだけで、next は保存しない。
    */
-  static swap(current: City, next: City): boolean {
+  static swap(current: City, next: City): Swapped {
+    let before: string | null = null;
     try {
-      const before = localStorage.getItem(PREVIOUS_KEY);
+      before = localStorage.getItem(PREVIOUS_KEY);
       localStorage.setItem(PREVIOUS_KEY, JSON.stringify(current.pack()));
-      if (City.saveBlocked || next.save()) return true;
+    } catch {
+      return { done: false };
+    }
+    if (City.saveBlocked || next.save()) return { done: true };
+    try {
       if (before === null) localStorage.removeItem(PREVIOUS_KEY);
       else localStorage.setItem(PREVIOUS_KEY, before);
     } catch {
-      // 残せなかったときは、下で知らせる。
+      if (before !== null) return { done: false, lost: before };
     }
-    return false;
+    return { done: false };
   }
 
   /** 保存した都市を開く。null のとき、データがないのか読めないのかは saveBlocked で分かる。 */
