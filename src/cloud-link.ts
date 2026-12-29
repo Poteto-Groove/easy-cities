@@ -11,7 +11,7 @@ export type CloudLink = {
   readonly base: string | null;
   /** この世代から送った街。応答が失われても、届いていたかを hash で見分ける。 */
   readonly sending: readonly Sent[];
-  /** 次に送るとき、今のクラウドの街に印を付けて残す。 */
+  /** 次に送るとき、今のクラウドの街に印を付けて残す。クラウドに街がなければ、送ると選んだことを表す。 */
   readonly keep: boolean;
   /** 街を入れ替えたが、クラウドの街の残し方が決まっていない。決まるまで送らない。 */
   readonly replaced: boolean;

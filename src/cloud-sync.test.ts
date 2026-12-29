@@ -1100,6 +1100,55 @@ describe("見せた後で変わったとき", () => {
   });
 });
 
+describe("街を消した後で送ると選んだのに、送れなかったとき", () => {
+  test.each([
+    ["つながらない", down],
+    ["届いたが応答が失われた", lost],
+    ["無料枠を使い切った", refuse(503, "daily-limit", { "Retry-After": "3600" })],
+  ])("%s なら、開き直した後でも自動で送る", async (_, reply) => {
+    const { world, line, page } = await synced();
+    expect(await page.sync.deleteCloud()).toEqual({ done: true });
+    line.reply = only("PUT", reply);
+    await page.sync.sendAgain();
+    line.reply = null;
+    const next = new Page(world, line);
+    await next.start();
+    world.wait(HOUR);
+    await next.poll();
+    expect(await moneys(world)).toEqual([1000]);
+    expect([next.sync.prompt, next.sync.status.kind]).toEqual([null, "synced"]);
+  });
+
+  test("今日の上限で待っている間に選んでも、次の日に送る", async () => {
+    const { world, line, page } = await synced();
+    line.reply = only("PUT", refuse(429, "sync-limit", { "Retry-After": "7200" }));
+    page.play(2000);
+    await page.sync.syncNow();
+    line.reply = null;
+    await world.deleteElsewhere("a");
+    await page.sync.refresh();
+    expect(page.sync.prompt).toMatchObject({ kind: "send", why: "deleted" });
+    line.reply = only("PUT", refuse(429, "sync-limit", { "Retry-After": "7200" }));
+    expect(await page.sync.chooseDevice()).toBe(true);
+    line.reply = null;
+    world.wait(3 * HOUR);
+    await page.poll();
+    await page.poll();
+    expect(await moneys(world)).toEqual([2000]);
+  });
+
+  test("送らないと選んだら、時間がたっても送らない", async () => {
+    const { world, page } = await synced();
+    await page.sync.deleteCloud();
+    page.play(2000);
+    for (let i = 0; i < 3; i++) {
+      world.wait(HOUR);
+      await page.poll();
+    }
+    expect(await moneys(world)).toEqual([]);
+  });
+});
+
 describe("ひも付けが壊れているとき", () => {
   test("街のない別のアカウントにも、選ぶまで送らない", async () => {
     const { storage, world, line } = await synced();

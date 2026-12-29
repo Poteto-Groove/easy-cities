@@ -328,7 +328,8 @@ export class CloudSync {
       else this.prompt = { kind: "send", why: "deleted", account, generation };
     } else if (!save) {
       // 世代が進んでいれば、街を消したことを知っている端末。送ると選ばれるまで送らない。
-      if (generation === 0) await this.sendFresh(leaving);
+      // 選んだのに届いていなければ、印か、送ろうとした記録が残っている。
+      if (generation === 0 || link.keep || link.sending.length) await this.sendFresh(leaving);
     } else if (link.replaced) await this.askKeep(leaving);
     else if (this.dirty) await this.send(leaving);
   }
@@ -399,6 +400,11 @@ export class CloudSync {
   /** クラウドに街がないときに送る。残す街がないので、残し方の選択も要らない。 */
   private async sendFresh(leaving: boolean): Promise<void> {
     if (this.relink({ keep: false, replaced: false })) await this.send(leaving);
+  }
+
+  /** クラウドに街がないときに、送ると選ばれた。今は送れなくても、後で送るために印を残す。 */
+  private async sendChosen(): Promise<void> {
+    if (this.relink({ keep: true, replaced: false }) && !this.held) await this.sendFresh(false);
   }
 
   private async send(leaving: boolean): Promise<void> {
@@ -489,13 +495,14 @@ export class CloudSync {
       if (!me || !prompt || prompt.kind === "keep" || !this.shows(seen)) return false;
       const city = this.host.city();
       const before = city.link;
-      city.link = { ...tie(me.account, prompt.generation), keep: prompt.kind !== "send" };
+      city.link = { ...tie(me.account, prompt.generation), keep: true };
       if (!city.save()) {
         city.link = before;
         return false;
       }
       this.prompt = null;
-      await this.send(false);
+      if (prompt.kind === "send") await this.sendChosen();
+      else await this.send(false);
       return true;
     });
   }
@@ -558,7 +565,7 @@ export class CloudSync {
     return this.run(async () => {
       const { me } = this;
       if (!me || me.save || !this.current || City.saveBlocked) return false;
-      await this.sendFresh(false);
+      await this.sendChosen();
       return !!this.me?.save;
     });
   }
