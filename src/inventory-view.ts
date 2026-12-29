@@ -161,10 +161,10 @@ export function viewDelivery(source: StockSource, target: StockTarget): Delivery
   return {
     last: row ? (kind === "factory" ? shippedLastMonth(row) : arrivedLastMonth(row)) : null,
     next: [
-      ...(kind === "shop" ? [{ label: "次に届く", amount: arriving }] : []),
+      ...(kind === "shop" ? [{ label: "次に届く見込み", amount: arriving }] : []),
       ...[
-        { label: "道が切れたため工場に戻る", amount: cut },
-        { label: "店がなくなったため工場に戻る", amount: gone },
+        { label: "道が切れたため工場に戻る見込み", amount: cut },
+        { label: "店がなくなったため工場に戻る見込み", amount: gone },
       ].filter(({ amount }) => amount),
     ],
   };

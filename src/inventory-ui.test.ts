@@ -176,11 +176,11 @@ describe("配送の表示", () => {
   test("前月の実績がなくても、商店の次に届く数を示し、月が替わると前月の配送を示す", () => {
     const { city, ui, click, panel } = town();
     click(SHOP);
-    expect(plain(panel())).toContain("次に届く0個");
+    expect(plain(panel())).toContain("次に届く見込み0個");
     expect(plain(panel())).toContain("次の月次更新後に表示");
     city.tick();
     ui.refresh();
-    expect(plain(panel())).toContain("次に届く60個");
+    expect(plain(panel())).toContain("次に届く見込み60個");
     expect(plain(panel())).toMatch(/前月の結果.*届いた商品0個.*注文60個/s);
     click(FACTORY);
     // 60個×16マス÷400＝2.4台
@@ -196,10 +196,10 @@ describe("配送の表示", () => {
     map[10][14] = T.EMPTY;
     // 道を切ったら、月が替わる前でも、届く数から外して戻る数に入れる。
     click(FACTORY);
-    expect(plain(panel())).toContain("道が切れたため工場に戻る60個");
+    expect(plain(panel())).toContain("道が切れたため工場に戻る見込み60個");
     click(SHOP);
-    expect(plain(panel())).toContain("次に届く0個");
-    expect(plain(panel())).toContain("道が切れたため工場に戻る60個");
+    expect(plain(panel())).toContain("次に届く見込み0個");
+    expect(plain(panel())).toContain("道が切れたため工場に戻る見込み60個");
     city.tick();
     ui.refresh();
     expect(panel()).toContain(
@@ -215,10 +215,10 @@ describe("配送の表示", () => {
     map[10].fill(T.EMPTY, 19, 22);
     map[9].fill(T.ROAD, 18, 22);
     click(SHOP);
-    expect(plain(panel())).toContain("次に届く60個");
+    expect(plain(panel())).toContain("次に届く見込み60個");
     city.engine.canDevelop = (_, z) => z !== 10;
     click(SHOP);
-    expect(plain(panel())).toContain("次に届く0個");
+    expect(plain(panel())).toContain("次に届く見込み0個");
   });
 
   test("都市統計に、今の輸送中と前月の配送を示す", () => {

@@ -296,7 +296,7 @@ describe("配送の確認欄", () => {
 
   test("商店は、前月に届いた数と注文、次に届く数を分けて示す", () => {
     const { step, near } = street(500);
-    expect(near.see()).toEqual({ last: null, next: [{ label: "次に届く", amount: 0 }] });
+    expect(near.see()).toEqual({ last: null, next: [{ label: "次に届く見込み", amount: 0 }] });
     step();
     expect(near.see()).toEqual({
       last: {
@@ -306,11 +306,11 @@ describe("配送の確認欄", () => {
         ],
         reason: null,
       },
-      next: [{ label: "次に届く", amount: 60 }],
+      next: [{ label: "次に届く見込み", amount: 60 }],
     });
     step();
     expect(amounts(near.see()?.last?.rows)).toEqual({ 届いた商品: 60, 注文: 0 });
-    expect(amounts(near.see()?.next)).toEqual({ 次に届く: 0 });
+    expect(amounts(near.see()?.next)).toEqual({ 次に届く見込み: 0 });
   });
 
   test("注文に足りない理由を、4通りに分けて示す", () => {
@@ -376,15 +376,15 @@ describe("配送の確認欄", () => {
     const { map, step, factory, near, far } = street(500);
     step();
     cut(map);
-    const back = { label: "道が切れたため工場に戻る", amount: 40 };
+    const back = { label: "道が切れたため工場に戻る見込み", amount: 40 };
     expect(factory.see()?.next).toEqual([back]);
-    expect(far.see()?.next).toEqual([{ label: "次に届く", amount: 0 }, back]);
-    expect(near.see()?.next).toEqual([{ label: "次に届く", amount: 60 }]);
+    expect(far.see()?.next).toEqual([{ label: "次に届く見込み", amount: 0 }, back]);
+    expect(near.see()?.next).toEqual([{ label: "次に届く見込み", amount: 60 }]);
     // 前月の実績は変わらない。
     expect(factory.see()?.last?.rows[1]).toMatchObject({ amount: 2 });
     map[10][14] = T.ROAD;
     expect(factory.see()?.next).toEqual([]);
-    expect(far.see()?.next).toEqual([{ label: "次に届く", amount: 40 }]);
+    expect(far.see()?.next).toEqual([{ label: "次に届く見込み", amount: 40 }]);
   });
 
   test("店を撤去すると、工場に戻る数を示し、前月の配送先の数は変えない", () => {
@@ -392,7 +392,9 @@ describe("配送の確認欄", () => {
     step();
     closeBusiness(inventory, 20, 11);
     map[11][20] = T.EMPTY;
-    expect(factory.see()?.next).toEqual([{ label: "店がなくなったため工場に戻る", amount: 40 }]);
+    expect(factory.see()?.next).toEqual([
+      { label: "店がなくなったため工場に戻る見込み", amount: 40 },
+    ]);
     expect(factory.see()?.last?.rows[1]).toMatchObject({ amount: 2 });
     expect(far.see()).toBeNull();
   });
@@ -405,7 +407,10 @@ describe("配送の確認欄", () => {
     map[9].fill(T.ROAD, 18, 22);
     expect(far.see()?.next[0]).toMatchObject({ amount: 40 });
     source.allowed = (_, z) => z !== 10;
-    expect(amounts(far.see()?.next)).toEqual({ 次に届く: 0, 道が切れたため工場に戻る: 40 });
+    expect(amounts(far.see()?.next)).toEqual({
+      次に届く見込み: 0,
+      道が切れたため工場に戻る見込み: 40,
+    });
   });
 
   test("読み込んだ直後でも次に届く数を示し、前月の欄は次の月次更新を待つ", () => {
