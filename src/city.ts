@@ -14,6 +14,7 @@ import { GameEngine, type GameState } from "./engine";
 import {
   closeMonth,
   createInventory,
+  INVENTORY_VERSION,
   readInventory,
   writeInventory,
   type MonthReport,
@@ -24,6 +25,7 @@ import {
   quoteDraft,
   railSites,
   railUpkeep,
+  RAIL_VERSION,
   readRail,
   setService,
   writeRail,
@@ -34,13 +36,18 @@ import {
   type RailLoad,
 } from "./rail";
 import { mulberry32 } from "./rng";
-import { deserializeState, serializeState } from "./storage";
+import { deserializeState, SAVE_FORMAT_VERSION, serializeState } from "./storage";
 import { planStreets } from "./streets";
 
 // v1 は求人を含む人口履歴を持つため、読み替えず別枠で保持する。
 const SAVE_KEY = "easy-cities-3d-v2";
 /** 読めなかったデータの退避先。1つだけ残す。 */
 const BACKUP_KEY = "easy-cities-3d-v2-unreadable";
+/** セーブファイルなどから別の街に替えたときの、直前の街。1つだけ残す。 */
+const PREVIOUS_KEY = "easy-cities-3d-v2-previous";
+/** セーブファイルの目印と版。中の街のデータは、ブラウザに保存する形と同じ。 */
+const FILE_FORMAT = "easy-cities-3d";
+const FILE_VERSION = 1;
 /** 保存先にある、読めなかったデータ。退避するまで、どの都市も上書きしない。 */
 let unreadable: string | null = null;
 /** 保存領域そのものを読めなかったか。都市があるかもしれないため、読み直せるまで保存を止める。 */
@@ -130,6 +137,20 @@ function isSample(value: unknown): value is Sample {
     Number.isFinite(value.net)
   );
 }
+
+const TILES = new Set<unknown>(Object.values(T));
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const isCount = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && Number(value) >= 0;
+/** 項目の版が、この版のゲームで読めるものより新しいか。 */
+const isNewer = (value: unknown, known: number) =>
+  isObject(value) && isCount(value.version) && value.version > known;
+
+/** セーブファイルを読んだ結果。savedAt は書き出した日時で、分からなければ null。 */
+export type OpenedFile = { city: City; savedAt: Date | null } | { fault: "newer" | "broken" };
+/** 街を替えた結果。lost は、元に戻せずに保存先から消えた「替える前の街」。 */
+export type Swapped = { done: boolean; lost?: string };
 
 export class City {
   readonly engine: GameEngine;
@@ -412,34 +433,124 @@ export class City {
     }
   }
 
-  save(): boolean {
-    if (City.saveBlocked) return false;
+  /** 保存する内容。都市の状態は変えない。 */
+  private pack() {
     const { tax, budget, autoStreets, level, achievements, history } = this;
     const { state, inventory } = this.engine;
+    return {
+      size: state.settings.mapSize,
+      state: serializeState(state),
+      report: state.lastReport,
+      tax,
+      budget,
+      autoStreets,
+      streetBlocks: [...this.engine.streetBlocks],
+      rail: this.foreignRail ?? writeRail(this.engine.rail),
+      inventory: inventory ? writeInventory(inventory) : this.foreignInventory,
+      // 止めている間に地図が変わり、古い台帳と偶然一致しても使わない。
+      inventoryLocked: this.inventoryLocked || undefined,
+      level,
+      achievements,
+      history,
+    };
+  }
+
+  save(): boolean {
+    if (City.saveBlocked) return false;
     try {
-      localStorage.setItem(
-        SAVE_KEY,
-        JSON.stringify({
-          size: state.settings.mapSize,
-          state: serializeState(state),
-          report: state.lastReport,
-          tax,
-          budget,
-          autoStreets,
-          streetBlocks: [...this.engine.streetBlocks],
-          rail: this.foreignRail ?? writeRail(this.engine.rail),
-          inventory: inventory ? writeInventory(inventory) : this.foreignInventory,
-          // 止めている間に地図が変わり、古い台帳と偶然一致しても使わない。
-          inventoryLocked: this.inventoryLocked || undefined,
-          level,
-          achievements,
-          history,
-        }),
-      );
+      localStorage.setItem(SAVE_KEY, JSON.stringify(this.pack()));
       return true;
     } catch {
       return false;
     }
+  }
+
+  /** セーブファイルの内容。 */
+  toFile(savedAt: Date): string {
+    return JSON.stringify({
+      format: FILE_FORMAT,
+      version: FILE_VERSION,
+      savedAt: savedAt.toISOString(),
+      city: this.pack(),
+    });
+  }
+
+  /**
+   * セーブファイルを開く。保存先にも、今の街にも触れない。
+   * 目印のないファイルは、読めなかったデータをそのまま書き出したものとして調べる。
+   */
+  static fromFile(text: string): OpenedFile {
+    let data: unknown;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      return { fault: "broken" };
+    }
+    let savedAt: Date | null = null;
+    if (isObject(data) && data.format === FILE_FORMAT) {
+      if (isNewer(data, FILE_VERSION)) return { fault: "newer" };
+      if (data.version !== FILE_VERSION) return { fault: "broken" };
+      const time = new Date(typeof data.savedAt === "string" ? data.savedAt : Number.NaN);
+      if (!Number.isNaN(time.getTime())) savedAt = time;
+      data = data.city;
+    }
+    if (!isObject(data) || !isObject(data.state)) return { fault: "broken" };
+    // 一部だけ読めずに機能が止まった街へ替えないよう、先に新しい版を断る。
+    if (
+      isNewer(data.state, SAVE_FORMAT_VERSION) ||
+      isNewer(data.rail, RAIL_VERSION) ||
+      isNewer(data.inventory, INVENTORY_VERSION)
+    )
+      return { fault: "newer" };
+    // 鉄道と在庫の版が壊れている街は、ブラウザの保存と同じく、その機能だけを止めて開く。
+    const { version, month } = data.state;
+    if (!isCount(version) || !version || !isCount(month)) return { fault: "broken" };
+    const city = City.restore(data);
+    if (!city?.engine.state.map.every((row) => row.every((tile) => TILES.has(tile))))
+      return { fault: "broken" };
+    return { city, savedAt };
+  }
+
+  /** 替える前の街が残っているか。 */
+  static get hasPrevious(): boolean {
+    try {
+      return localStorage.getItem(PREVIOUS_KEY) !== null;
+    } catch {
+      return false;
+    }
+  }
+
+  /** 替える前の街。ないか読めなければ null で、データは消さない。 */
+  static previous(): City | null {
+    try {
+      const raw = localStorage.getItem(PREVIOUS_KEY);
+      return raw === null ? null : City.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * 今の街を「替える前の街」として残し、next を保存する。
+   * どちらかを書けなければ、保存先を元に戻す。戻せなかった街は、書き出せるように返す。
+   * 読めないデータを守って保存を止めている間は、今の街を残すだけで、next は保存しない。
+   */
+  static swap(current: City, next: City): Swapped {
+    let before: string | null = null;
+    try {
+      before = localStorage.getItem(PREVIOUS_KEY);
+      localStorage.setItem(PREVIOUS_KEY, JSON.stringify(current.pack()));
+    } catch {
+      return { done: false };
+    }
+    if (City.saveBlocked || next.save()) return { done: true };
+    try {
+      if (before === null) localStorage.removeItem(PREVIOUS_KEY);
+      else localStorage.setItem(PREVIOUS_KEY, before);
+    } catch {
+      if (before !== null) return { done: false, lost: before };
+    }
+    return { done: false };
   }
 
   /** 保存した都市を開く。null のとき、データがないのか読めないのかは saveBlocked で分かる。 */
@@ -454,14 +565,21 @@ export class City {
     }
     // 読めなかったデータが保存先から消えていても、手元の分を退避するまで保護を続ける。
     if (raw === null) return null;
-    const city = City.restore(raw);
+    const city = City.parse(raw);
     unreadable = city ? null : raw;
     return city;
   }
 
-  private static restore(raw: string): City | null {
+  private static parse(raw: string): City | null {
     try {
-      const data: Record<string, unknown> = JSON.parse(raw);
+      return City.restore(JSON.parse(raw));
+    } catch {
+      return null;
+    }
+  }
+
+  private static restore(data: Record<string, unknown>): City | null {
+    try {
       const { size, tax, budget, level, achievements, history, report } = data;
       if (size !== "small" && size !== "medium" && size !== "large") return null;
       const state = deserializeState(data.state, MAP_SIZES[size].gridSize);

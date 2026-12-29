@@ -505,3 +505,52 @@ describe("保存と復元", () => {
     expect(read().rail).toEqual(future);
   });
 });
+
+test.each([
+  ["1本が長すぎる", 5, 2000],
+  ["1本は短くても、数が多すぎる", 200, 58],
+])("往復を重ねた線路は、%sときも途中で打ち切り、後にある正しい線路を残す", (_, count, turns) => {
+  const good = JSON.parse(JSON.stringify(writeRail(fiveRail())));
+  const plain = readRail(good, fiveMap());
+  const [from, to] = [p(2, 2), p(10, 2)];
+  const path = [from, ...Array.from({ length: turns }, (_, i) => p(i % 2 ? 2 : 62, 2)), to];
+  const ids = Array.from({ length: count }, (_, i) => 1000 + i);
+  const raw = {
+    ...good,
+    tracks: [...ids.map((id) => ({ id, from, to, via: [], path })), ...good.tracks],
+    lines: [
+      ...ids.map((id) => ({ id, name: `${id}`, stops: [from, to], tracks: [id], service: 0 })),
+      ...good.lines,
+    ],
+  };
+  // 折れ線をたどるとき、線分ごとに向きを2回求める。すべてたどると2万回を超える。
+  const sign = vi.spyOn(Math, "sign");
+  const { rail, dropped } = readRail(raw, fiveMap());
+  expect(sign.mock.calls.length).toBeLessThan(4000);
+  expect([rail.tracks, rail.lines]).toEqual([plain.rail.tracks, plain.rail.lines]);
+  expect(dropped).toMatchObject({ tracks: count, lines: count });
+});
+
+test("壊れた線路は、何度参照されても1回しか調べない", () => {
+  // 盤面を折り返して進む長い線路。最後まで進まないと、経由点が線路の上にないことが分からない。
+  const path = [p(2, 2)];
+  for (let z = 6; z < 60; z += 2) path.push(p(z % 4 ? 2 : 60, z - 2), p(z % 4 ? 2 : 60, z));
+  const to = path[path.length - 1];
+  const map = put(blank(), T.STATION, 2, p(2, 2), to);
+  const line = { name: "線", stops: [p(2, 2), to], tracks: [1], service: 0 };
+  const read = (via: RailPoint[], count: number) => {
+    const sign = vi.spyOn(Math, "sign").mockClear();
+    const tracks = [{ id: 1, from: p(2, 2), to, via, path }];
+    const lines = Array.from({ length: count }, (_, i) => ({ ...line, id: i + 1 }));
+    const { rail, dropped } = readRail(
+      { version: 2, nextTrack: 2, nextLine: 999, tracks, lines },
+      map,
+    );
+    return { kept: rail.tracks.length, dropped: dropped.tracks, steps: sign.mock.calls.length };
+  };
+  expect(read([], 1)).toMatchObject({ kept: 1, dropped: 0 });
+  const once = read([p(61, 61)], 1);
+  expect(once).toMatchObject({ kept: 0, dropped: 1 });
+  expect(once.steps).toBeGreaterThan(100);
+  expect(read([p(61, 61)], 200)).toEqual({ kept: 0, dropped: 200, steps: once.steps });
+});

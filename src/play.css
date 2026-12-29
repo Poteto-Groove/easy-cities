@@ -619,6 +619,18 @@ dialog:has(.info-page) h2 {
   padding: 12px;
   font: 13px/1.6 monospace;
 }
+.compare {
+  width: 100%;
+  border-collapse: collapse;
+}
+.compare :is(th, td) {
+  border-bottom: 1px solid #dfebee;
+  padding: 5px 4px;
+  text-align: right;
+}
+.compare th:first-child {
+  text-align: left;
+}
 dialog::backdrop {
   background: #112f494f;
   backdrop-filter: blur(4px);
