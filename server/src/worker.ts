@@ -23,8 +23,18 @@ const now = () => Math.floor(Date.now() / 1000);
 const log: Deps["log"] = (entry) => console.error(JSON.stringify(entry));
 const closed = async (store: Store) => (await store.size()) > (CAPACITY_BYTES * CLOSE_LEVEL) / 100;
 
+/** 復元のために API を止めているか。0 と書いてあるときだけ動かす。 */
+const stopped = (env: Pick<Env, "API_STOPPED">) => env.API_STOPPED !== "0";
+/** ゲームは、クラウドにつながらないときと同じく、端末に保存しながら間をあけて試し直す。 */
+const stoppedResponse = () =>
+  Response.json(
+    { error: "stopped" },
+    { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "600" } },
+  );
+
 export default {
   fetch(request, env) {
+    if (stopped(env)) return stoppedResponse();
     const store = new Store(env.DB);
     const deps: Deps = {
       store,
@@ -44,6 +54,8 @@ export default {
     return app.fetch(request, deps);
   },
   async scheduled(_controller, env) {
+    // 復元の途中の表を、書き換えない。
+    if (stopped(env)) return;
     await hourly({
       store: new Store(env.DB),
       fetch: (input, init) => fetch(input, init),

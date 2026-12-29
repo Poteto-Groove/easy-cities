@@ -181,6 +181,7 @@ function environment(world: World, size: number): Env {
   return {
     DB: db as unknown as D1Database,
     APP_ORIGIN: "https://cities.poteto.eat",
+    API_STOPPED: "0",
     SIGNING_KEY: secret,
     GOOGLE_CLIENT_ID: "google-id",
     GOOGLE_CLIENT_SECRET: secret,
@@ -237,4 +238,33 @@ test("容量は、データベース全体の大きさを読む", async () => {
   const browser = await world.player("google", "1001");
   await browser.put(0, "x".repeat(400_000));
   assert.ok((await world.store.size()) - before >= 400_000);
+});
+
+test("復元の間に止めると、どの要求も1時間ごとの確認も、データベースに触れない", async () => {
+  const world = await World.open();
+  const untouched = {
+    prepare: () => assert.fail("読み書きした"),
+    batch: () => assert.fail("読み書きした"),
+  };
+  // 配信するときに付ける値は、設定の型に入らない。
+  for (const value of ["1", "", "true"]) {
+    const env = {
+      ...environment(world, 0),
+      DB: untouched as unknown as D1Database,
+      API_STOPPED: value,
+    } as unknown as Env;
+    for (const [method, path] of [
+      ["GET", "/api/me"],
+      ["PUT", "/api/save"],
+      ["DELETE", "/api/account"],
+      ["GET", "/api/callback/google?code=x&state=y"],
+    ]) {
+      const request = new Request(`https://cities.poteto.eat${path}`, { method });
+      const response = await worker.fetch(request as Parameters<typeof worker.fetch>[0], env);
+      assert.equal(response.status, 503);
+      assert.deepEqual(await response.json(), { error: "stopped" });
+      assert.equal(response.headers.get("Cache-Control"), "no-store");
+    }
+    await worker.scheduled({} as ScheduledController, env);
+  }
 });

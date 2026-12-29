@@ -6,11 +6,12 @@
   "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
-    "test": "node --test \"src/*.test.ts\"",
+    "test": "node --test \"src/*.test.ts\" \"tools/*.test.ts\"",
     "test:d1": "node --test \"src/*.test.ts\"",
     "typecheck": "wrangler types --include-runtime=false --check && tsc --noEmit",
     "types": "wrangler types --include-runtime=false",
-    "build": "wrangler deploy --dry-run --outdir dist"
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "recover": "node tools/recover.ts"
   },
   "dependencies": {
     "hono": "5.0.6"
