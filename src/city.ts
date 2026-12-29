@@ -641,12 +641,14 @@ export class City {
     if (unreadable === null) return null;
     try {
       const data: unknown = JSON.parse(unreadable);
-      if (isObject(data) && "cloud" in data) return JSON.stringify({ ...data, cloud: undefined });
+      return isObject(data) && "cloud" in data
+        ? JSON.stringify({ ...data, cloud: undefined })
+        : unreadable;
     } catch {
       // 壊れたデータは、下で文字列のまま扱う。
     }
     // ひも付けは、いつも最後に書く。
-    const at = unreadable.lastIndexOf('"cloud":');
+    const at = unreadable.lastIndexOf('"cloud":{"account":');
     return at < 0 ? unreadable : `${unreadable.slice(0, at).replace(/,$/, "")}}`;
   }
 

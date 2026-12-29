@@ -591,6 +591,13 @@ describe("見せた後で変わったとき", () => {
     expect((await world.saves("a"))[0].money).toBe(9000);
   });
 
+  test("アカウントの画面を開いた直後の確認で別の人に替わっていたら、知らせて描き直す", async () => {
+    const { line, view } = await signedIn();
+    await line.login("b");
+    await account(view);
+    expect(view.text()).toContain("別のアカウントに替わりました");
+  });
+
   test("アカウントの画面を開いている間に別の人に替わったら、その人の街を操作させない", async () => {
     const { world, line, view } = await signedIn(2);
     await world.elsewhere("b", town(7000));

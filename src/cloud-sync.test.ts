@@ -1119,6 +1119,14 @@ describe("ひも付けが壊れているとき", () => {
     expect(await world.saves("b")).toHaveLength(1);
   });
 
+  test("ひも付けのない読めない保存は、内側に同じ名前の項目があっても、そのまま書き出す", async () => {
+    const { storage, world, line } = await synced();
+    const raw = JSON.stringify({ size: "未知", rail: { cloud: { account: "x" } }, level: 1 });
+    storage.items.set(KEY, raw);
+    void new Page(world, line);
+    expect(City.unreadableFile).toBe(raw);
+  });
+
   test("途中で切れた保存を書き出すときも、ひも付けを入れない", async () => {
     const { storage, world, line } = await synced();
     const raw = storage.items.get(KEY) ?? "";

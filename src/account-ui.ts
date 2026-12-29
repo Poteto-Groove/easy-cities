@@ -293,11 +293,13 @@ export function createAccountUi(host: Host) {
   async function open(note = ""): Promise<void> {
     if (sync.me) {
       account(sync.me, note);
+      const { account: who } = sync.me;
       const before = accountKey(sync.me);
       const alive = opened;
       await sync.refresh();
       if (!alive()) return;
       if (sync.me && accountKey(sync.me) === before) return refreshStatus();
+      if (sync.me && sync.me.account !== who) note = reasonText("account-changed");
     } else {
       const alive = show("アカウント", "<p>クラウドを確かめています…</p>");
       await sync.refresh();
