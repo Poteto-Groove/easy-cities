@@ -12,6 +12,11 @@ dist
 dist-ssr
 *.local
 
+# サーバー（server/）の秘密の値と、手元のデータベース
+.dev.vars*
+!.dev.vars.example
+.wrangler
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

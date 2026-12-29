@@ -1,0 +1,44 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // 段階Aの設定。公開先の経路、静的ファイルの配信、検証環境は、実装のCで足す。
+  "name": "easy-cities",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-29",
+  "workers_dev": false,
+  "preview_urls": false,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "easy-cities",
+      // まだ作っていない。Cで作ったデータベースの ID に置き換える。
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations",
+    },
+  ],
+  "vars": {
+    "APP_ORIGIN": "https://cities.poteto.eat",
+  },
+  // 値は `wrangler secret put` で入れる。手元では .dev.vars に書く（.dev.vars.example を写す）。
+  "secrets": {
+    "required": [
+      "SIGNING_KEY",
+      "GOOGLE_CLIENT_ID",
+      "GOOGLE_CLIENT_SECRET",
+      "DISCORD_CLIENT_ID",
+      "DISCORD_CLIENT_SECRET",
+      "GITHUB_CLIENT_ID",
+      "GITHUB_CLIENT_SECRET",
+      "ALERT_WEBHOOK_URL",
+      "ANALYTICS_ACCOUNT_ID",
+      "ANALYTICS_TOKEN",
+    ],
+  },
+  // 1時間に1回、期限切れの行を消し、容量と回数を調べる。
+  "triggers": { "crons": ["7 * * * *"] },
+  // 自動の記録には要求の URL が入り、認証コードが含まれる。自分で書いたエラーだけを残す。
+  "observability": {
+    "redact_query_string": true,
+    "logs": { "enabled": true, "invocation_logs": false },
+    "traces": { "enabled": false },
+  },
+}
