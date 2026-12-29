@@ -16,7 +16,7 @@
 | 鉄道の線路と路線 | [rail.ts](../src/rail.ts)、[rail-editor.ts](../src/rail-editor.ts)、[rail-ui.ts](../src/rail-ui.ts)、[rail-usage.ts](../src/rail-usage.ts) | rail は経路、検証、分割、見積もり、保存形式の純粋関数。確定済みの `rail` はエンジンが持ち、差し替えで更新する。駅の撤去と焼失は `clearLot`、建設費と維持費は City が反映する。rail-editor は下書きと編集位置を扱い、「ひとつ戻す」で両方を戻す。確定まで都市を変えない。rail-ui は画面の表示と入力。rail-usage は混雑の段階、運行規模を変えたときの比較、文言を決める。運行規模の試算と確定は City の `tryService` と `setService` が受け持ち、試算した前提が変わっていれば確定しない |
 | 日用品の在庫 | [inventory.ts](../src/inventory.ts)、[inventory-view.ts](../src/inventory-view.ts)、[inventory-ui.ts](../src/inventory-ui.ts)、[pick.ts](../src/pick.ts) | inventory は台帳、1か月の計算、保存形式。台帳はエンジンが持ち、月次の計算と作り直しは City が呼ぶ。inventory-view は画面に出す値を読むだけで、何も変えない。inventory-ui は確認欄、都市統計の欄、作り直しの確認。pick は画面で指した建物を求める。`building` が出す部品と視線の交わりで決めるため、建物の形を変えても合う |
 | 保存と検証 | [city.ts](../src/city.ts)、[storage.ts](../src/storage.ts) | 3D固有の保存項目は City、共通の状態変換とグリッドの復元は storage |
-| 表示、座標、地形 | [world.ts](../src/world.ts)、[models.ts](../src/models.ts) | `World` が Three.js のシーンを所有。`frontage` が建物の向きを道路に合わせ、`building` が敷地ごとに形状を出力。レベル1の形は [lots.ts](../src/lots.ts) |
+| 表示、座標、地形 | [world.ts](../src/world.ts)、[models.ts](../src/models.ts) | `World` が Three.js のシーンを所有。`frontage` が建物の向きを道路に合わせ、`building` が敷地ごとに形状を出力。レベル1と2の形は [lots.ts](../src/lots.ts) |
 | 道路上の移動 | [traffic.ts](../src/traffic.ts)、[rng.ts](../src/rng.ts) | 経路と混雑は道路と施設の配置から再構築。車両の現在位置は保存しない |
 
 ## 3つの更新経路

@@ -1,7 +1,7 @@
 import { Box3, Object3D, Vector3 } from "three";
 import { describe, expect, test } from "vite-plus/test";
 import { TileType as T } from "./constants";
-import { factory, grocer, house, LOT_STYLES } from "./lots";
+import { factory, factoryL2, grocer, grocerL2, house, houseL2, LOT_STYLES } from "./lots";
 import { building, buildingAt, frontage, type Box } from "./models";
 
 type Part = Parameters<Box>;
@@ -106,9 +106,7 @@ describe("建物の向き", () => {
 
   test("向きを変えても、同じ建物をその場で回しただけになる", () => {
     const zoned = [1, 2, 3, 4, 11, 12, 13, 14, 21, 22, 23, 24, 31, 32, 33, 34];
-    // (10,12) の住宅 Lv.2 には木が1本立つ。
     const [cx, cz] = [10, 12];
-    expect(partsOf(T.RESIDENTIAL_L2, cx, cz, 0).trees).toHaveLength(1);
     for (const type of zoned) {
       const base = partsOf(type, cx, cz, 0);
       for (const turns of [1, 2, 3]) {
@@ -127,12 +125,6 @@ describe("建物の向き", () => {
             const want = new Vector3(wantX, y, wantZ);
             expect(Math.min(...got.map((corner) => corner.distanceTo(want)))).toBeLessThan(1e-6);
           }
-        });
-        expect(placed.trees).toHaveLength(base.trees.length);
-        placed.trees.forEach(([x, z], i) => {
-          const [wantX, wantZ] = spin(...base.trees[i]);
-          expect(x).toBeCloseTo(wantX);
-          expect(z).toBeCloseTo(wantZ);
         });
       }
     }
@@ -164,31 +156,55 @@ describe("建物の向き", () => {
   });
 });
 
-describe("Lv.1の外観", () => {
+describe("Lv.1とLv.2の外観", () => {
   const models = [
     {
-      name: "住宅",
+      name: "住宅Lv.1",
       type: T.RESIDENTIAL_L1,
       draw: house,
       count: LOT_STYLES.house,
       parts: 12,
-      lit: 2,
+      lit: [2],
     },
     {
-      name: "商店",
+      name: "住宅Lv.2",
+      type: T.RESIDENTIAL_L2,
+      draw: houseL2,
+      count: LOT_STYLES.house,
+      parts: 15,
+      lit: [4, 5, 5],
+    },
+    {
+      name: "商店Lv.1",
       type: T.COMMERCIAL_L1,
       draw: grocer,
       count: LOT_STYLES.grocer,
       parts: 14,
-      lit: 3,
+      lit: [3],
     },
     {
-      name: "工場",
+      name: "商店Lv.2",
+      type: T.COMMERCIAL_L2,
+      draw: grocerL2,
+      count: LOT_STYLES.grocer,
+      parts: 15,
+      lit: [6],
+    },
+    {
+      name: "工場Lv.1",
       type: T.INDUSTRIAL_L1,
       draw: factory,
       count: LOT_STYLES.factory,
       parts: 11,
-      lit: 2,
+      lit: [2],
+    },
+    {
+      name: "工場Lv.2",
+      type: T.INDUSTRIAL_L2,
+      draw: factoryL2,
+      count: LOT_STYLES.factory,
+      parts: 15,
+      lit: [2],
     },
   ];
 
@@ -206,11 +222,49 @@ describe("Lv.1の外観", () => {
     for (let style = 0; style < model.count; style++) {
       const parts = draw(model.draw, style);
       expect(parts.length).toBeLessThanOrEqual(model.parts);
-      expect(parts.filter((part) => WINDOWS.has(part[6]))).toHaveLength(model.lit);
+      expect(parts.filter((part) => WINDOWS.has(part[6]))).toHaveLength(
+        model.lit[style % model.lit.length],
+      );
       const all = new Box3();
       for (const part of parts) all.union(boundsOf(part));
       expect(all.min.y).toBeCloseTo(0);
       expect(Math.max(-all.min.x, -all.min.z, all.max.x, all.max.z)).toBeLessThanOrEqual(0.5);
+    }
+  });
+
+  // 最後の値は、形ごとの玄関・店の扉・シャッターの幅。
+  test.each([
+    ["住宅", T.RESIDENTIAL_L1, house, houseL2, LOT_STYLES.house, [0.173, 0.153, 0.14]],
+    ["商店", T.COMMERCIAL_L1, grocer, grocerL2, LOT_STYLES.grocer, [0.178]],
+    ["工場", T.INDUSTRIAL_L1, factory, factoryL2, LOT_STYLES.factory, [0.357]],
+  ] as const)("%sは育っても外観の番号と入口を引き継ぐ", (_, type, before, after, count, doors) => {
+    // 座標の足し引きで生じる端数と、省略した傾きをそろえてから比べる。
+    const key = (parts: Part[]) =>
+      JSON.stringify(
+        parts.map(([x, y, z, w, h, d, color, yaw = 0, roll = 0]) => [
+          color,
+          ...[x, y, z, w, h, d, yaw, roll].map((n) => Number(n.toFixed(5))),
+        ]),
+      );
+    const numbers = (model: typeof before, level: number) => {
+      const looks = Array.from({ length: count }, (_, i) => key(draw(model, i)));
+      return Array.from({ length: 200 }, (_, i) => {
+        const [x, z] = [i % 20, Math.floor(i / 20)];
+        const { parts } = partsOf(type + level, x, z, 0);
+        return looks.indexOf(key(parts.map(([u, y, v, ...rest]) => [u - x, y, v - z, ...rest])));
+      });
+    };
+    const young = numbers(before, 0);
+    expect(young).not.toContain(-1);
+    expect(numbers(after, 1)).toEqual(young);
+    for (let style = 0; style < count; style++) {
+      const [small, tall] = [draw(before, style), draw(after, style)];
+      const top = (parts: Part[]) => Math.max(...parts.map((part) => boundsOf(part).max.y));
+      expect(top(tall)).toBeGreaterThan(top(small) + 0.15);
+      const door = (parts: Part[]) =>
+        parts.filter((part) => part[3] === doors[style % doors.length]);
+      expect(door(small)).toHaveLength(1);
+      expect(door(tall)).toEqual(door(small));
     }
   });
 
