@@ -40,7 +40,7 @@ export const SERVICES: Record<Provider, Service> = {
   google: {
     authorize: "https://accounts.google.com/o/oauth2/v2/auth",
     token: "https://oauth2.googleapis.com/token",
-    // 公式の説明では profile か email も添える。openid だけで通るかを、実装のCで最初に試す。
+    // 公式の説明では profile か email も添える。検証環境では openid だけで通った。
     params: ({ nonce }) => ({ scope: "openid", nonce }),
     async subject(token, { client, nonce, now }) {
       const claims = payload(token.id_token);
