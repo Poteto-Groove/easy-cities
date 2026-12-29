@@ -13,6 +13,7 @@ import {
 import { icon, art, type IconName } from "./icons";
 import { createBulletin } from "./updates";
 import { showCredits, showUpdates } from "./about";
+import { compareCities, download, FILE_FAULTS, fileName, MAX_FILE_BYTES } from "./save-file";
 import {
   cutStation,
   draftOf,
@@ -282,14 +283,7 @@ function rescue() {
   );
   el("rescue-file").onclick = () => {
     const raw = City.unreadable;
-    if (raw === null) return;
-    const url = URL.createObjectURL(new Blob([raw], { type: "application/json" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "easy-cities-3d-unreadable.json";
-    link.click();
-    // 保存が始まる前に消すと、空のファイルになるブラウザがある。
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    if (raw !== null) download(raw, "easy-cities-3d-unreadable.json");
   };
   el("rescue-start").onclick = () => {
     if (City.setAside()) {
@@ -309,6 +303,57 @@ function replace(next: City) {
   hud();
   dialog.close();
 }
+/** 今の街を別の街に替える前に、2つを見比べてもらう。今の街は1つだけ残す。 */
+function offer(next: City, title: string, label: string, note: string) {
+  const rows = compareCities(city, next)
+    .map(([name, now, then]) => `<tr><th>${name}</th><td>${now}</td><td>${then}</td></tr>`)
+    .join("");
+  modal(
+    title,
+    `<table class="compare"><tr><td></td><th>今の街</th><th>${label}</th></tr>${rows}</table>
+    ${note}<p>今の街は、このブラウザに1つだけ残します。都市メニューの「前の街に戻す」で戻せます。${City.hasPrevious ? "以前に残した街は、今の街に置き換わります。" : ""}</p>
+    <p><button id="swap">この街に替える</button> <button id="back">やめる</button></p>
+    <p id="swap-error" role="alert"></p>`,
+  );
+  const change = () => {
+    replace(next);
+    toast("街を替えました");
+    loadNotice();
+    if (City.saveBlocked) save();
+  };
+  el("back").onclick = menu;
+  el("swap").onclick = () => {
+    if (City.swap(city, next)) return change();
+    el("swap-error").innerHTML =
+      '空き容量が足りないなどの理由で、今の街を残せませんでした。先に都市メニューの「ファイルに保存」で残してください。<br><button id="force">今の街を残さずに替える</button>';
+    el("force").onclick = () => {
+      change();
+      if (!City.saveBlocked) save();
+    };
+  };
+}
+/** 選ばれたセーブファイルを調べ、読めたときだけ見比べる画面を出す。 */
+async function openFile(file: File) {
+  const text = file.size > MAX_FILE_BYTES ? "" : await file.text().catch(() => "");
+  // 読んでいる間に閉じたか、別のファイルを選び直した。
+  const picker = document.getElementById("file") as HTMLInputElement | null;
+  if (!dialog.open || picker?.files?.[0] !== file) return;
+  const opened = City.fromFile(text);
+  if ("fault" in opened) {
+    el("file-error").textContent = FILE_FAULTS[opened.fault];
+    // 同じファイルを選び直しても、もう一度調べる。
+    picker.value = "";
+    return;
+  }
+  const { savedAt } = opened;
+  offer(
+    opened.city,
+    "この街に替えますか？",
+    "ファイルの街",
+    savedAt ? `<p>ファイルに保存した日時：${savedAt.toLocaleString("ja-JP")}</p>` : "",
+  );
+}
+
 const bulletin = createBulletin();
 function menu() {
   modal(
@@ -316,7 +361,12 @@ function menu() {
     `
  <p id="save-note">${saveNote()}</p>
  <button id="save">今すぐ保存</button> <button id="load">保存から再開</button>
- <h3>新しい都市</h3><select id="size"><option value="small">小 64 × 64</option><option value="medium" selected>中 128 × 128</option><option value="large">大 256 × 256</option></select>
+ <h3>セーブファイル</h3>
+    <p>街をファイルに残し、別の端末やブラウザで続きから遊べます。</p>
+    <p><button id="export">ファイルに保存</button> <button id="import">ファイルから読み込む</button>${City.hasPrevious ? ' <button id="previous">前の街に戻す</button>' : ""}</p>
+    <input id="file" type="file" accept=".json,application/json" aria-label="セーブファイル" hidden>
+    <p id="file-error" role="alert"></p>
+    <h3>新しい都市</h3><select id="size"><option value="small">小 64 × 64</option><option value="medium" selected>中 128 × 128</option><option value="large">大 256 × 256</option></select>
  <p><button id="starter">初期都市から</button> <button id="empty">更地から</button></p>
  <div class="info-links">
  <button id="updates">アップデート情報${bulletin.unread ? '<span class="new-tag">NEW</span>' : ""}</button>
@@ -350,6 +400,25 @@ function menu() {
       toast(blockedText() ?? "読み込めるデータがありません");
     }
   };
+  el("export").onclick = () => {
+    download(city.toFile(new Date()), fileName(state().month));
+    toast("街をファイルに保存しました");
+  };
+  const picker = el("file") as HTMLInputElement;
+  el("import").onclick = () => picker.click();
+  picker.onchange = () => {
+    el("file-error").textContent = "";
+    const file = picker.files?.[0];
+    if (file) void openFile(file);
+  };
+  if (City.hasPrevious)
+    el("previous").onclick = () => {
+      // 戻した街を保存できない間に、残してある街を置き換えない。
+      if (City.saveBlocked) return save();
+      const previous = City.previous();
+      if (previous) offer(previous, "前の街に戻しますか？", "前の街", "");
+      else el("file-error").textContent = "前の街を読めませんでした。データは残しています。";
+    };
   for (const key of ["starter", "empty"])
     el(key).onclick = () => {
       const size = (el("size") as HTMLSelectElement).value as MapSize;

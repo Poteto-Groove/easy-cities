@@ -43,7 +43,7 @@ export type RailFault = "station" | "stop" | "point" | "route";
 type Planned = { path: RailPoint[] } | { fault: RailFault };
 
 /** 版1には運行規模がなく、すべて標準として読む。 */
-const RAIL_VERSION = 2;
+export const RAIL_VERSION = 2;
 export const NAME_LIMIT = 24;
 export const emptyRail = (): Rail => ({ nextTrack: 1, nextLine: 1, tracks: [], lines: [] });
 export const samePoint = (a: RailPoint, b: RailPoint) => a.x === b.x && a.z === b.z;
