@@ -185,8 +185,9 @@ function mapKey() {
 }
 function modal(title: string, body: string) {
   el("content").innerHTML = `<h2 id="dialog-title">${title}</h2>${body}`;
-  dialog.scrollTop = 0;
   if (!dialog.open) dialog.showModal();
+  // 開くときのフォーカスで動くので、開いた後に戻す。
+  dialog.scrollTop = 0;
 }
 function stats() {
   const { workers, jobs, commercial, industrial, office } = city.engine.employment;
