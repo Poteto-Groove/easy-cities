@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vite-plus/test";
 import { City } from "./city";
-import { CommuteState as S, planCommute, type Commute } from "./commute";
+import { CommuteState as S, planCommute, trafficKey, type Commute } from "./commute";
 import { COMMUTE_MODEL, TileType as T } from "./constants";
 import { mulberry32 } from "./rng";
 import { Traffic } from "./traffic";
@@ -58,6 +58,40 @@ describe("渋滞", () => {
     expect(result.states[id(2, 9)]).toBe(S.JAMMED);
     expect(result.factors[id(2, 9)]).toBeCloseTo(0.2);
     expect(planCommute({ map: corridor(1) }).states[id(2, 9)]).toBe(S.FAR);
+  });
+
+  test("トラックの分を除けば空く道路を、混雑を避けた後の交通量で数える", () => {
+    const map = blank();
+    map[10].fill(T.ROAD, 2, 33);
+    map[9].fill(T.RESIDENTIAL_L4, 2, 5); // 750人
+    map[9].fill(T.OFFICE_L4, 30, 33);
+    map[14].fill(T.ROAD, 6, 30);
+    for (const x of [6, 17, 29]) for (let z = 11; z < 14; z++) map[z][x] = T.ROAD;
+    const plain = planCommute({ map });
+    expect(plain.jams.trunk).toBeGreaterThan(0);
+    expect(plain.truckJams).toBe(0);
+    // (9,10) は、空いた道では750人が通るが、迂回を入れた平均では375人。(4,10) は迂回できない。
+    const load = new Float64Array(N * N);
+    load[id(9, 10)] = load[id(4, 10)] = 30;
+    const loaded = planCommute({ map, load });
+    expect([plain, loaded].map(({ levels }) => levels[id(9, 10)])).toEqual([1, 2]);
+    expect(loaded.levels[id(4, 10)]).toBe(2);
+    expect(loaded.jams.trunk).toBe(plain.jams.trunk + 1);
+    expect(loaded.truckJams).toBe(1);
+  });
+
+  test("交通レイヤーの凡例に、混雑と、トラックがなければ空くマス数を示す", () => {
+    const text = trafficKey({
+      jams: { trunk: 1200, local: 34 },
+      truckJams: 1056,
+      riders: 1300,
+      seats: 2000,
+    });
+    expect(text.split("\n")).toEqual([
+      "交通　🟢 空いている　🟡 混雑　🔴 渋滞",
+      "混雑した道路 1,234 マス（トラックがなければ空く 1,056 マス）",
+      "バス 1,300 / 定員 2,000人",
+    ]);
   });
 
   test("同じ地図なら何度計算しても同じ結果になる", () => {

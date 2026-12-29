@@ -2,12 +2,15 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/tes
 import { City } from "./city";
 import type { CommuteFlow } from "./commute";
 import { POPULATION_TABLE, TileType as T } from "./constants";
-import { closeMonth, createInventory, runMonth, type Inventory } from "./inventory";
+import { runDelivery } from "./delivery";
+import { closeBusiness, closeMonth, createInventory, runMonth, type Inventory } from "./inventory";
 import {
   monthText,
   targetAt,
   viewBusiness,
   viewCity,
+  viewCityDelivery,
+  viewDelivery,
   type StockRow,
   type StockSource,
 } from "./inventory-view";
@@ -243,6 +246,217 @@ describe("確認欄", () => {
   });
 });
 
+describe("配送の確認欄", () => {
+  /** z=10 の幹線に、工場(4,9)、手前の店(8,11)、橋(14,10)の先の店(20,11)が並ぶ。 */
+  function street(stock: number, orders: readonly [near: number, far: number] = [60, 40]) {
+    const map = blank();
+    map[10].fill(T.ROAD, 2, 24);
+    map[9][4] = T.INDUSTRIAL_L1;
+    map[11][8] = map[11][20] = T.COMMERCIAL_L1;
+    const inventory = createInventory(map);
+    const source: StockSource = { map, inventory, report: null };
+    const [factory, near, far] = [
+      [4, 9],
+      [8, 11],
+      [20, 11],
+    ].map(([x, z]) => {
+      const target = targetAt(source, x, z);
+      const business = inventory.businesses.get(target?.id ?? 0);
+      if (!target || !business) throw new Error("事業所がありません");
+      return { business, see: () => viewDelivery(source, target) };
+    });
+    factory.business.stock = stock;
+    near.business.stock = 100 - orders[0];
+    far.business.stock = 100 - orders[1];
+    const step = (workers = 15) => {
+      const job = 10 * N + 4;
+      const flows: CommuteFlow[] = [{ home: job, job, workers, riders: 0, time: 1 }];
+      const levels = new Uint8Array(N * N).fill(1);
+      source.report = closeMonth(
+        inventory,
+        runDelivery(inventory, { map, flows, levels, month: 1 }),
+      );
+    };
+    return { map, inventory, source, factory, near, far, step };
+  }
+  const cut = (map: number[][]) => (map[10][14] = T.EMPTY);
+
+  test("工場は、前月の出荷数、配送先の店の数、トラックの台数を示す", () => {
+    const { step, factory } = street(500);
+    step();
+    expect(factory.see()?.last?.rows).toEqual([
+      { label: "出荷", amount: 100 },
+      { label: "配送先の商店", amount: 2, unit: "店" },
+      // 60個×10＋40個×16＝1,240 を 400 で割り、切り上げる。
+      { label: "トラック", amount: 4, unit: "台" },
+    ]);
+    // 届かない便がなければ、これからの欄はない。
+    expect(factory.see()?.next).toEqual([]);
+  });
+
+  test("商店は、前月に届いた数と注文、次に届く数を分けて示す", () => {
+    const { step, near } = street(500);
+    expect(near.see()).toEqual({ last: null, next: [{ label: "次に届く見込み", amount: 0 }] });
+    step();
+    expect(near.see()).toEqual({
+      last: {
+        rows: [
+          { label: "届いた商品", amount: 0 },
+          { label: "注文", amount: 60 },
+        ],
+        reason: null,
+      },
+      next: [{ label: "次に届く見込み", amount: 60 }],
+    });
+    step();
+    expect(amounts(near.see()?.last?.rows)).toEqual({ 届いた商品: 60, 注文: 0 });
+    expect(amounts(near.see()?.next)).toEqual({ 次に届く見込み: 0 });
+  });
+
+  test("注文に足りない理由を、4通りに分けて示す", () => {
+    const reason = (stock: number, workers: number, edit: (map: number[][]) => void = () => {}) => {
+      const { map, step, far } = street(stock);
+      edit(map);
+      step(workers);
+      return far.see()?.last?.reason;
+    };
+    const alert = (text: string) => ({ title: "注文に足りない理由", text, alert: true });
+    expect(reason(500, 15)).toBeNull();
+    expect(reason(500, 15, cut)).toEqual(alert("工場までの道がない"));
+    expect(reason(0, 6)).toEqual(alert("工場の在庫が足りない"));
+    expect(reason(500, 1)).toEqual(alert("運搬力が足りない"));
+
+    // 工場10か所の在庫を8か所まで使い、打ち切る。
+    const map = blank();
+    map[10].fill(T.ROAD, 0, 30);
+    map[11][2] = T.COMMERCIAL_L4;
+    for (let i = 0; i < 10; i++) map[9][3 + i * 2] = T.INDUSTRIAL_L1;
+    const inventory = createInventory(map);
+    for (const business of inventory.businesses.values())
+      business.stock = business.kind === "shop" ? 0 : 50;
+    const flows = Array.from({ length: 10 }, (_, i) => {
+      const job = 10 * N + 3 + i * 2;
+      return { home: job, job, workers: 15, riders: 0, time: 1 };
+    });
+    const levels = new Uint8Array(N * N).fill(1);
+    const report = closeMonth(inventory, runDelivery(inventory, { map, flows, levels, month: 1 }));
+    const source = { map, inventory, report };
+    const see = (x: number, z: number) => {
+      const target = targetAt(source, x, z);
+      return target && viewDelivery(source, target)?.last?.reason;
+    };
+    expect(see(2, 11)).toEqual(alert("配送の手配が間に合わない。来月に改めて注文します"));
+    expect(see(21, 9)).toEqual({
+      title: "出荷しきれない理由",
+      text: "配送の手配が間に合わない。来月に改めて出荷します",
+      alert: true,
+    });
+  });
+
+  test("出荷しきれない理由を示し、注文を満たした工場だけは警告にしない", () => {
+    const reason = (stock: number, workers: number, edit: (map: number[][]) => void = () => {}) => {
+      const { map, step, factory } = street(stock);
+      edit(map);
+      step(workers);
+      return factory.see()?.last?.reason;
+    };
+    const title = "出荷しきれない理由";
+    expect(reason(0, 6)).toBeNull();
+    expect(reason(500, 15, (map) => map[10].fill(T.EMPTY, 6, 7))).toEqual({
+      title,
+      text: "店までの道がない",
+      alert: true,
+    });
+    expect(reason(500, 0)).toEqual({ title, text: "働き手がいないため、運べない", alert: true });
+    expect(reason(500, 1)).toEqual({ title, text: "運搬力が足りない", alert: true });
+    expect(reason(500, 15)).toEqual({ title, text: "店の注文を満たした", alert: false });
+  });
+
+  test("道を切ると、月が替わる前に次に届く数から外れ、戻る数を工場と商店に示す", () => {
+    const { map, step, factory, near, far } = street(500);
+    step();
+    cut(map);
+    const back = { label: "道が切れたため工場に戻る見込み", amount: 40 };
+    expect(factory.see()?.next).toEqual([back]);
+    expect(far.see()?.next).toEqual([{ label: "次に届く見込み", amount: 0 }, back]);
+    expect(near.see()?.next).toEqual([{ label: "次に届く見込み", amount: 60 }]);
+    // 前月の実績は変わらない。
+    expect(factory.see()?.last?.rows[1]).toMatchObject({ amount: 2 });
+    map[10][14] = T.ROAD;
+    expect(factory.see()?.next).toEqual([]);
+    expect(far.see()?.next).toEqual([{ label: "次に届く見込み", amount: 40 }]);
+  });
+
+  test("店を撤去すると、工場に戻る数を示し、前月の配送先の数は変えない", () => {
+    const { map, inventory, step, factory, far } = street(500);
+    step();
+    closeBusiness(inventory, 20, 11);
+    map[11][20] = T.EMPTY;
+    expect(factory.see()?.next).toEqual([
+      { label: "店がなくなったため工場に戻る見込み", amount: 40 },
+    ]);
+    expect(factory.see()?.last?.rows[1]).toMatchObject({ amount: 2 });
+    expect(far.see()).toBeNull();
+  });
+
+  test("川の向こうの道路しかない店には、次に届くと示さない", () => {
+    const { source, step, map, far } = street(500);
+    step();
+    // 店の隣の道路を1マス離し、間に川を置く。
+    map[10].fill(T.EMPTY, 19, 22);
+    map[9].fill(T.ROAD, 18, 22);
+    expect(far.see()?.next[0]).toMatchObject({ amount: 40 });
+    source.allowed = (_, z) => z !== 10;
+    expect(amounts(far.see()?.next)).toEqual({
+      次に届く見込み: 0,
+      道が切れたため工場に戻る見込み: 40,
+    });
+  });
+
+  test("読み込んだ直後でも次に届く数を示し、前月の欄は次の月次更新を待つ", () => {
+    stubStorage();
+    const city = new City(true, "small");
+    for (let i = 0; i < 4; i++) city.tick();
+    const [{ shop }] = ledger(city).transit;
+    const { x, z } = ledger(city).businesses.get(shop) ?? { x: -1, z: -1 };
+    const see = (each: City) => {
+      const target = targetAt(sourceOf(each), x, z);
+      return target && viewDelivery(sourceOf(each), target);
+    };
+    expect(city.save()).toBe(true);
+    const next = see(city)?.next;
+    expect(next?.[0].amount).toBeGreaterThan(0);
+    expect(see(load())).toEqual({ last: null, next });
+  });
+
+  test("在庫データを読めない間と、なくなった事業所には何も示さない", () => {
+    const { source, near } = street(500);
+    source.inventory = null;
+    expect(near.see()).toBeNull();
+    expect(viewDelivery(source, { x: 8, z: 11, id: null })).toBeNull();
+    expect(viewCityDelivery(source)).toBeNull();
+  });
+});
+
+test("都市統計に、前月の出荷、台数、返送、返送の廃棄と、今の輸送中を示す", () => {
+  const city = new City(true, "small");
+  expect(viewCityDelivery(sourceOf(city))).toEqual({ inTransit: 0, last: null });
+  city.tick();
+  const { totals } = city.stockReport ?? {};
+  if (!totals) throw new Error("月報がありません");
+  Object.assign(totals, { shipped: 1500, hauled: 15_201, returned: 30, lost: 7 });
+  const view = viewCityDelivery(sourceOf(city));
+  expect(view?.inTransit).toBe(ledger(city).transit.reduce((sum, { amount }) => sum + amount, 0));
+  expect(view?.inTransit).toBeGreaterThan(0);
+  expect(view?.last?.map(({ label, amount, unit }) => [label, amount, unit])).toEqual([
+    ["出荷", 1500, undefined],
+    // 工場ごとではなく、全市の合計を最後に切り上げる。
+    ["トラック", 39, "台"],
+    ["返送", 30, undefined],
+    ["返送の廃棄", 7, undefined],
+  ]);
+});
+
 describe("都市統計", () => {
   test("全市の需要が、販売と理由別と商圏外の合計に一致する", () => {
     const city = new City(true, "small");
@@ -293,8 +507,10 @@ test("画面用の値を読んでも、在庫、乱数、街の結果は変わ�
         for (const { x, z } of ledger(city).businesses.values()) {
           const target = targetAt(source, x, z);
           expect(target && viewBusiness(source, target)).not.toBeNull();
+          expect(target && viewDelivery(source, target)).not.toBeNull();
         }
         expect(viewCity(source)).not.toBeNull();
+        expect(viewCityDelivery(source)).not.toBeNull();
         expect(random.mock.calls.length).toBe(calls);
       }
       city.tick();

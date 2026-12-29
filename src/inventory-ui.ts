@@ -5,6 +5,9 @@ import {
   targetAt,
   viewBusiness,
   viewCity,
+  viewCityDelivery,
+  viewDelivery,
+  type DeliveryReason,
   type StockRow,
   type StockSource,
   type StockTarget,
@@ -31,8 +34,14 @@ const list = (rows: readonly (readonly [string, string, string?])[]) =>
 /** 理由と対策は、当てはまる個数があるときだけ添える。 */
 const counts = (rows: readonly StockRow[]) =>
   rows.map(
-    ({ label, amount, hint }) => [label, `${fmt(amount)}個`, amount ? hint : undefined] as const,
+    ({ label, amount, unit = "個", hint }) =>
+      [label, `${fmt(amount)}${unit}`, amount ? hint : undefined] as const,
   );
+/** 配送の理由。困りごとでなければ、警告の色にしない。 */
+const reasonNote = (reason: DeliveryReason | null | undefined) =>
+  reason
+    ? `<p class="${reason.alert ? "stock-alert" : "stock-note"}">${reason.title}<br>${reason.text}</p>`
+    : "";
 
 /** 工場と商店の確認欄、都市統計の在庫の欄、読めない在庫データの作り直し。 */
 export function createInventoryUi({ world, city, toast, modal, closeModal }: Host) {
@@ -43,7 +52,8 @@ export function createInventoryUi({ world, city, toast, modal, closeModal }: Hos
 
   const source = (): StockSource => {
     const { engine, stockReport } = city();
-    return { map: engine.state.map, inventory: engine.inventory, report: stockReport };
+    const { state, canDevelop, inventory } = engine;
+    return { map: state.map, allowed: canDevelop, inventory, report: stockReport };
   };
   /** 在庫データを読めない間の案内。破産後は見るだけにし、作り直すボタンを出さない。 */
   const locked = (button: string) =>
@@ -65,14 +75,22 @@ export function createInventoryUi({ world, city, toast, modal, closeModal }: Hos
     const view = viewBusiness(source(), target);
     if (!view) return close();
     const { name, stock, last } = view;
+    const delivery = viewDelivery(source(), target);
     el("stock-title").textContent = name;
     const html = !stock
       ? locked("stock-rebuild")
-      : `${list([["在庫", `${fmt(stock.amount)} / ${fmt(stock.storage)}個`]])}
+      : `${list([
+          ["在庫", `${fmt(stock.amount)} / ${fmt(stock.storage)}個`],
+          ...counts(delivery?.next ?? []),
+        ])}
         <h3>前月の結果${last ? `（${last.month}）` : ""}</h3>
         ${
           last
-            ? list([["稼働率", `${last.rate}%`, last.note], ...counts(last.rows)])
+            ? list([
+                ["稼働率", `${last.rate}%`, last.note],
+                ...counts(last.rows),
+                ...counts(delivery?.last?.rows ?? []),
+              ]) + reasonNote(delivery?.last?.reason)
             : `<p>${NO_REPORT}</p>`
         }`;
     // 中のボタンのフォーカスを失わないよう、変わったときだけ書き直す。
@@ -91,13 +109,15 @@ export function createInventoryUi({ world, city, toast, modal, closeModal }: Hos
     const title = '<h3 id="stock-summary" tabindex="-1">日用品の在庫</h3>';
     if (!view) return `${title}${locked("stock-rebuild-city")}`;
     const { factories, fullFactories, shops, emptyShops, last } = view;
+    const delivery = viewCityDelivery(source());
     return `${title}<p>${NO_EFFECT}</p>
       ${list([
         ["満庫の工場", `${fmt(fullFactories)} / ${fmt(factories)}か所`],
         ["在庫が空の商店", `${fmt(emptyShops)} / ${fmt(shops)}か所`],
+        ["輸送中の商品", `${fmt(delivery?.inTransit ?? 0)}個`],
       ])}
       <p>前月の結果${last ? `（${last.month}）` : ""}</p>
-      ${last ? list(counts(last.rows)) : `<p>${NO_REPORT}</p>`}`;
+      ${last ? list(counts([...last.rows, ...(delivery?.last ?? [])])) : `<p>${NO_REPORT}</p>`}`;
   }
   function bindSummary(stats: () => void) {
     const back = () => {

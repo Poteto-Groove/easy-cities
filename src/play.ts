@@ -1,6 +1,6 @@
 import "./play.css";
 import { City, LEVELS } from "./city";
-import { commuteRate, CommuteState } from "./commute";
+import { commuteRate, CommuteState, trafficKey } from "./commute";
 import { World, river } from "./world";
 import {
   BUILDING_SIZES,
@@ -169,10 +169,7 @@ function mapKey() {
       : "";
     const crowded = lineRiders.size ? `\n鉄道が満員 ${counts[CommuteState.CROWDED]} マス` : "";
     text = `通勤　🟢 通いやすい　🟡 遠い　🔴 通えない${rail}\n赤の内訳　職場が満員 ${counts[CommuteState.FULL]}　近くに職場なし ${counts[CommuteState.NO_JOBS]}　渋滞 ${counts[CommuteState.JAMMED]}　道路なし ${counts[CommuteState.NO_ROAD]} マス${crowded}`;
-  } else if (commute && layer === "交通") {
-    const { jams, riders, seats } = commute;
-    text = `交通　🟢 空いている　🟡 混雑　🔴 渋滞\n混雑した道路 ${jams.trunk + jams.local} マス　バス ${fmt(riders)} / 定員 ${fmt(seats)}人`;
-  }
+  } else if (commute && layer === "交通") text = trafficKey(commute);
   el("mapkey").textContent = text;
 }
 function modal(title: string, body: string) {
@@ -450,7 +447,7 @@ el("layers").onclick = () => {
       .map(
         (k) => `<button data-layer="${k}" class="${world.layer === k ? "on" : ""}">${k}</button>`,
       )
-      .join("") + "<p>赤は供給不足・混雑・公害の強い場所を示します。通勤では、住宅と道路近くの空き地を、新しい住民が通える職場までの近さで色分けします。交通では、車で通う人の多さで道路を色分けします。</p>",
+      .join("") + "<p>赤は供給不足・混雑・公害の強い場所を示します。通勤では、住宅と道路近くの空き地を、新しい住民が通える職場までの近さで色分けします。交通では、車で通う人とトラックの多さで道路を色分けします。</p>",
   );
   document.querySelectorAll<HTMLElement>("[data-layer]").forEach(
     (b) =>

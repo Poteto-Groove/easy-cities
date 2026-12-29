@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { City } from "./city";
-import { createInventory } from "./inventory";
+import { TileType as T } from "./constants";
+import { createInventory, writeInventory } from "./inventory";
 import { createInventoryUi } from "./inventory-ui";
 import type { World } from "./world";
 
@@ -8,15 +9,16 @@ const KEY = "easy-cities-3d-v2";
 const UNKNOWN = { version: 99, secret: "新しい版の在庫" };
 type Part = { innerHTML: string; textContent: string; hidden: boolean; onclick?: () => void };
 
-/** 在庫を読めない街の画面。ブラウザの代わりに、書き込んだHTMLにある id だけを部品として返す。 */
-function open(gameOver = false) {
+/** 在庫を読めない街か、locked を false にすると在庫の動く街の画面。ブラウザの代わりに、書き込んだHTMLにある id だけを部品として返す。 */
+function open(gameOver = false, locked = true) {
   const items = new Map<string, string>();
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => items.get(key) ?? null,
     setItem: (key: string, value: string) => items.set(key, value),
   });
   new City(true, "small").save();
-  items.set(KEY, JSON.stringify({ ...JSON.parse(items.get(KEY) ?? ""), inventory: UNKNOWN }));
+  if (locked)
+    items.set(KEY, JSON.stringify({ ...JSON.parse(items.get(KEY) ?? ""), inventory: UNKNOWN }));
   const city = City.load();
   if (!city) throw new Error("都市を読めません");
   city.engine.state.gameOver = gameOver;
@@ -141,5 +143,109 @@ describe("在庫の作り直しの画面", () => {
     ui.refresh();
     expect(has("stock-rebuild")).toBe(false);
     expect(saved()).toContain(UNKNOWN.secret);
+  });
+});
+
+describe("配送の表示", () => {
+  /** 横に延びる幹線に、工場と商店が1つずつある街。商店の棚には60個の空きがある。 */
+  function town() {
+    const page = open(false, false);
+    const { engine } = page.city;
+    const { map, settings } = engine.state;
+    settings.disastersEnabled = false;
+    page.city.autoStreets = false;
+    for (const row of map) row.fill(T.EMPTY);
+    map[10].fill(T.ROAD, 2, 24);
+    map[9][4] = T.INDUSTRIAL_L1;
+    map[11][20] = T.COMMERCIAL_L1;
+    map[9].fill(T.RESIDENTIAL_L1, 5, 9);
+    const inventory = createInventory(map);
+    engine.inventory = inventory;
+    engine.calculatePopulation();
+    vi.spyOn(engine, "grow").mockImplementation(() => {});
+    const [factory, shop] = inventory.businesses.values();
+    [factory.stock, shop.stock] = [500, 40];
+    const ledger = () => JSON.stringify(writeInventory(inventory));
+    return { ...page, map, ledger, click: ([x, z]: number[]) => page.ui.click(x, z) };
+  }
+  const FACTORY = [4, 9];
+  const SHOP = [20, 11];
+  /** タグを除いた文。 */
+  const plain = (html: string | null | undefined) => (html ?? "").replace(/<[^>]*>/g, "");
+
+  test("前月の実績がなくても、商店の次に届く数を示し、月が替わると前月の配送を示す", () => {
+    const { city, ui, click, panel } = town();
+    click(SHOP);
+    expect(plain(panel())).toContain("次に届く見込み0個");
+    expect(plain(panel())).toContain("次の月次更新後に表示");
+    city.tick();
+    ui.refresh();
+    expect(plain(panel())).toContain("次に届く見込み60個");
+    expect(plain(panel())).toMatch(/前月の結果.*届いた商品0個.*注文60個/s);
+    click(FACTORY);
+    // 60個×16マス÷400＝2.4台
+    expect(plain(panel())).toMatch(/前月の結果.*出荷60個.*配送先の商店1店.*トラック3台/s);
+  });
+
+  test("困りごとの理由は警告の色で示し、注文を満たした工場は警告にしない", () => {
+    const { city, ui, map, click, panel } = town();
+    city.tick();
+    click(FACTORY);
+    expect(panel()).toContain('<p class="stock-note">出荷しきれない理由<br>店の注文を満たした</p>');
+    expect(panel()).not.toContain("stock-alert");
+    map[10][14] = T.EMPTY;
+    // 道を切ったら、月が替わる前でも、届く数から外して戻る数に入れる。
+    click(FACTORY);
+    expect(plain(panel())).toContain("道が切れたため工場に戻る見込み60個");
+    click(SHOP);
+    expect(plain(panel())).toContain("次に届く見込み0個");
+    expect(plain(panel())).toContain("道が切れたため工場に戻る見込み60個");
+    city.tick();
+    ui.refresh();
+    expect(panel()).toContain(
+      '<p class="stock-alert">注文に足りない理由<br>工場までの道がない</p>',
+    );
+    click(FACTORY);
+    expect(panel()).toContain('<p class="stock-alert">出荷しきれない理由<br>店までの道がない</p>');
+  });
+
+  test("川の判定を、確認欄にも渡す", () => {
+    const { city, map, click, panel } = town();
+    city.tick();
+    map[10].fill(T.EMPTY, 19, 22);
+    map[9].fill(T.ROAD, 18, 22);
+    click(SHOP);
+    expect(plain(panel())).toContain("次に届く見込み60個");
+    city.engine.canDevelop = (_, z) => z !== 10;
+    click(SHOP);
+    expect(plain(panel())).toContain("次に届く見込み0個");
+  });
+
+  test("都市統計に、今の輸送中と前月の配送を示す", () => {
+    const { city, stats, modal } = town();
+    stats();
+    expect(plain(modal()?.body)).toContain("輸送中の商品0個");
+    city.tick();
+    stats();
+    const text = plain(modal()?.body);
+    expect(text).toContain("輸送中の商品60個");
+    expect(text).toMatch(/前月の結果.*出荷60個.*トラック3台.*返送0個.*返送の廃棄0個/s);
+  });
+
+  test("開く、描き直す、閉じるだけでは、在庫も輸送中の商品も変わらない", () => {
+    const { city, ui, map, stats, click, ledger } = town();
+    city.tick();
+    for (const cut of [false, true]) {
+      if (cut) map[10][14] = T.EMPTY;
+      const before = ledger();
+      expect(city.engine.inventory?.transit).toHaveLength(1);
+      for (const place of [FACTORY, SHOP]) {
+        click(place);
+        ui.refresh();
+        ui.close();
+      }
+      stats();
+      expect(ledger()).toBe(before);
+    }
   });
 });

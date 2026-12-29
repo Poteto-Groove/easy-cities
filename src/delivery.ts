@@ -6,6 +6,7 @@ import {
   type Business,
   type BusinessMonth,
   type Inventory,
+  type Leftover,
   type MonthReport,
   type MonthSite,
   type Received,
@@ -43,14 +44,19 @@ function roadNetwork(site: Pick<CommuteSite, "map" | "allowed">) {
         connected.push(next);
       }
   });
+  const roadOf = ({ x, z }: Business) => access[z * n + x];
+  const linked = (a: number, b: number) => a >= 0 && b >= 0 && group[a] === group[b];
   return {
     roads,
     links,
     cost,
     group,
     /** 事業所の接続道路。なければ -1。 */
-    roadOf: ({ x, z }: Business) => access[z * n + x],
-    linked: (a: number, b: number) => a >= 0 && b >= 0 && group[a] === group[b],
+    roadOf,
+    linked,
+    /** 輸送中の商品が店に届くか。出発した工場がなくなっていれば、道を問わず届くものとする。 */
+    arrives: (source: Business | undefined, target: Business) =>
+      !source || linked(roadOf(source), roadOf(target)),
   };
 }
 
@@ -167,8 +173,32 @@ export function truckLoad({ state, canDevelop, inventory }: Town): Float64Array 
   return load;
 }
 
+/** これから動く個数。arriving は店に届く分、cut は道が切れて、gone は店がなくなって工場に戻る分。 */
+export type Outlook = { arriving: number; cut: number; gone: number };
+/**
+ * 事業所が出荷したか受け取る輸送中の商品を、今の地図のまま月が替わったときの行き先に分ける。
+ * 読むだけで、在庫も輸送中も変えない。工場が満庫で捨てる分は予測しない。
+ */
+export function outlook(
+  { map, allowed, inventory }: Pick<CommuteSite, "map" | "allowed"> & { inventory: Inventory },
+  id: number,
+): Outlook {
+  const { businesses, transit } = inventory;
+  const total: Outlook = { arriving: 0, cut: 0, gone: 0 };
+  const trips = transit.filter(({ factory, shop }) => factory === id || shop === id);
+  if (!trips.length) return total;
+  const { arrives } = roadNetwork({ map, allowed });
+  for (const { factory, shop, amount } of trips) {
+    const target = businesses.get(shop);
+    if (!target) total.gone += amount;
+    else if (arrives(businesses.get(factory), target)) total.arriving += amount;
+    else total.cut += amount;
+  }
+  return total;
+}
+
 /** 前月の出荷を店に入れる。店がないか道が切れていれば工場に戻し、入りきらない分を捨てる。 */
-function receive(inventory: Inventory, { roadOf, linked }: Network, map: MonthSite["map"]) {
+function receive(inventory: Inventory, { arrives }: Network, map: MonthSite["map"]) {
   const { businesses, transit } = inventory;
   const opening = new Map([...businesses].map(([id, { stock }]) => [id, stock]));
   const arrived = new Map<number, number>();
@@ -184,8 +214,7 @@ function receive(inventory: Inventory, { roadOf, linked }: Network, map: MonthSi
     carried += amount;
     const source = businesses.get(factory);
     const target = businesses.get(shop);
-    // 出発した工場がなくなっていれば、道を問わず届くものとする。
-    if (target && (!source || linked(roadOf(source), roadOf(target)))) put(target, amount, arrived);
+    if (target && arrives(source, target)) put(target, amount, arrived);
     else if (source) {
       const { storage } = businessSpec(map[source.z][source.x]) ?? { storage: 0 };
       const kept = Math.min(amount, Math.max(0, storage - source.stock));
@@ -212,8 +241,8 @@ type Source = {
   factories: { business: Business; row: BusinessMonth }[];
   stock: number;
   power: number;
-  /** 注文を満たしきれず、その月の出荷を終えた。 */
-  done: boolean;
+  /** 注文を満たしきれずに、その月の出荷を終えたとき、足りなかったもの。 */
+  short: Shortage | null;
   lots: { shop: number; amount: number; time: number }[];
 };
 
@@ -265,6 +294,7 @@ function dispatch({ factories, lots }: Source, inventory: Inventory) {
         business.stock -= taken;
         row.shipped += taken;
         row.hauled += taken * time;
+        row.destinations++;
         left -= taken;
       }
       if (!business.stock) at++;
@@ -281,6 +311,8 @@ function ship(
   const { roadOf, group } = network;
   const orders: Order[] = [];
   const sources = new Map<number, Source>();
+  /** 店のある道路網。注文のない店も含める。 */
+  const shopping = new Set<number>();
   // 事業所は番号の昇順に並ぶ。注文も、出荷元の中の工場も、この順になる。
   for (const business of inventory.businesses.values()) {
     const { id, x, z, kind, stock } = business;
@@ -289,6 +321,7 @@ function ship(
     if (!row || spec?.kind !== kind) continue;
     const road = roadOf(business);
     if (kind === "shop") {
+      if (road >= 0) shopping.add(group[road]);
       row.ordered = Math.max(0, spec.storage - stock);
       if (row.ordered) orders.push({ shop: id, row, road, left: row.ordered, short: null });
     } else if (road >= 0) {
@@ -297,14 +330,14 @@ function ship(
         factories: [],
         stock: 0,
         power: 0,
-        done: false,
+        short: null,
         lots: [],
       };
       source.factories.push({ business, row });
       source.stock += stock;
       source.power += row.power;
       sources.set(road, source);
-    }
+    } else if (stock) row.leftover = "road";
   }
   /** 工場につながる道路網と、そのうち在庫のある工場につながるもの。 */
   const served = new Set([...sources.keys()].map((road) => group[road]));
@@ -312,7 +345,7 @@ function ship(
     [...sources.values()].filter(({ stock }) => stock).map(({ road }) => group[road]),
   );
   const openSources = () =>
-    [...sources.values()].filter(({ done, stock, power }) => !done && stock > 0 && power > 0);
+    [...sources.values()].filter(({ short, stock, power }) => !short && stock > 0 && power > 0);
 
   const { search, time, slow, origin } = pathFinder(network, levels);
   for (let round = 0; round < maxRounds; round++) {
@@ -342,7 +375,7 @@ function ship(
         source.power -= amount * billed(slow[order.road]);
         if (amount) source.lots.push({ shop: order.shop, amount, time: billed(time[order.road]) });
       });
-      source.done = amounts.short !== null;
+      source.short = amounts.short;
     }
   }
 
@@ -354,6 +387,19 @@ function ship(
     if (!served.has(net)) row.shortage = "road";
     else if (spare.has(net)) row.shortage = "late";
     else row.shortage = short ?? (stocked.has(net) ? "power" : "stock");
+  }
+  /** 注文が残る店のある道路網。 */
+  const unmet = new Set(
+    orders.filter(({ left, road }) => left && road >= 0).map(({ road }) => group[road]),
+  );
+  for (const { road, factories, stock, short } of sources.values()) {
+    if (!stock) continue;
+    let leftover: Leftover = "met";
+    if (!shopping.has(group[road])) leftover = "road";
+    else if (factories.every(({ row }) => !row.power)) leftover = "staff";
+    else if (short === "power") leftover = "power";
+    else if (unmet.has(group[road])) leftover = "late";
+    for (const { row } of factories) row.leftover = leftover;
   }
   for (const source of sources.values()) dispatch(source, inventory);
   inventory.transit.sort((a, b) => a.factory - b.factory || a.shop - b.shop);

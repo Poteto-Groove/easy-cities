@@ -306,7 +306,16 @@ export function crowdedLine(rail: Rail, commuteOf: (rail: Rail) => Commute) {
  * トラックが道路を混ませる影響は、通勤の結果と街の成長に表れる。
  */
 export function outcome(city: City): string {
-  const { states, factors, levels, lineRiders, railSections, ...rest } = city.commute();
+  // truckJams は凡例のために足した値。混雑そのものは levels と jams で照合する。
+  const {
+    states,
+    factors,
+    levels,
+    lineRiders,
+    railSections,
+    truckJams: _trucks,
+    ...rest
+  } = city.commute();
   const { inventory: _, ...town }: Record<string, unknown> = JSON.parse(saveCity(city));
   return JSON.stringify([
     JSON.stringify(town),

@@ -59,6 +59,8 @@ export interface Commute {
   levels: Uint8Array;
   /** 容量を超えた道路のマス数。 */
   jams: { trunk: number; local: number };
+  /** 容量を超えた道路のうち、通勤の車だけなら容量以下のマス数。車の行き先と道は変えずに数える。 */
+  truckJams: number;
   /** バスに乗る人数と、道路に接する駅の定員の合計。 */
   riders: number;
   seats: number;
@@ -75,6 +77,21 @@ export interface Commute {
 export function commuteRate({ workers, commuters }: Pick<Commute, "workers" | "commuters">) {
   if (!workers) return null;
   return Math.floor((100 * commuters) / workers);
+}
+
+/** 「交通」レイヤーの凡例。 */
+export function trafficKey({
+  jams,
+  truckJams,
+  riders,
+  seats,
+}: Pick<Commute, "jams" | "truckJams" | "riders" | "seats">) {
+  const [jammed, trucks, aboard, places] = [jams.trunk + jams.local, truckJams, riders, seats].map(
+    (count) => count.toLocaleString("ja-JP"),
+  );
+  return `交通　🟢 空いている　🟡 混雑　🔴 渋滞
+混雑した道路 ${jammed} マス（トラックがなければ空く ${trucks} マス）
+バス ${aboard} / 定員 ${places}人`;
 }
 
 export interface CommuteSite {
@@ -374,6 +391,7 @@ export function planCommute({ map, allowed, rail, load }: CommuteSite): Commute 
       counts,
       levels,
       jams,
+      truckJams: 0,
       riders: 0,
       seats: capacity,
       railRiders: 0,
@@ -604,9 +622,10 @@ export function planCommute({ map, allowed, rail, load }: CommuteSite): Commute 
     }
   };
   // 空いた道路での判定と、平均した後の判定のどちらにも、通勤以外の車を足す。
+  const capacityOf = (road: number) => (trunk[road] ? trunkCapacity : localCapacity);
   const measure = (volume: Float64Array) =>
     Uint8Array.from(volume, (people, road) => {
-      const capacity = trunk[road] ? trunkCapacity : localCapacity;
+      const capacity = capacityOf(road);
       const cars = people + (load?.[roads[road]] ?? 0);
       return cars <= capacity ? 1 : cars <= capacity * 2 ? 2 : 3;
     });
@@ -616,7 +635,9 @@ export function planCommute({ map, allowed, rail, load }: CommuteSite): Commute 
   const free = assign(new Uint8Array(roads.length).fill(1));
   let plan = free;
   let riders = free.boardAll([...seats]);
-  let congestion = measure(free.volume);
+  /** 混雑の判定に使った、通勤の車の数。 */
+  let judged = free.volume;
+  let congestion = measure(judged);
   if (congestion.some((level) => level > 1)) {
     const wanting = new Map<number, number>();
     for (const { home, workers: people } of free.flows)
@@ -671,7 +692,8 @@ export function planCommute({ map, allowed, rail, load }: CommuteSite): Commute 
     }
     boardAll(left);
     detour(congestion, deterred, volume);
-    congestion = measure(volume.map((people, road) => (people + free.volume[road]) / 2));
+    judged = volume.map((people, road) => (people + free.volume[road]) / 2);
+    congestion = measure(judged);
     plan = assign(congestion);
     riders = plan.boardAll([...seats]);
   }
@@ -694,9 +716,12 @@ export function planCommute({ map, allowed, rail, load }: CommuteSite): Commute 
     railSections.set(track, along ? [ahead, back] : [back, ahead]);
   });
   const crowded = plan.crowded();
+  let truckJams = 0;
   roads.forEach((id, road) => {
     levels[id] = congestion[road];
-    if (congestion[road] > 1) jams[trunk[road] ? "trunk" : "local"]++;
+    if (congestion[road] === 1) return;
+    jams[trunk[road] ? "trunk" : "local"]++;
+    if (judged[road] <= capacityOf(road)) truckJams++;
   });
 
   const judge = (road: number) => {
@@ -729,6 +754,7 @@ export function planCommute({ map, allowed, rail, load }: CommuteSite): Commute 
     counts,
     levels,
     jams,
+    truckJams,
     riders,
     seats: capacity,
     railRiders,

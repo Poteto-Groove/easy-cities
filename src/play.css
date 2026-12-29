@@ -391,6 +391,11 @@ em {
   border-radius: 9px;
   padding: 8px 10px;
 }
+.stock-note {
+  background: #eef6f7;
+  border-radius: 9px;
+  padding: 8px 10px;
+}
 #rail-lines,
 .rail-row,
 .rail-colors {
@@ -772,5 +777,18 @@ hr {
   }
   #stock {
     width: min(256px, 70vw);
+  }
+}
+/* マップ表示の凡例と重ねない。欄の下端は日付の欄の上まで。 */
+@media (max-width: 880px) and (min-height: 534px) {
+  #mapkey:not([hidden]) ~ :is(#rail, #stock) {
+    top: 248px;
+    max-height: min(42vh, calc(100vh - 414px));
+  }
+}
+/* 両方を置けない低い画面では、欄を開いている間だけ凡例を隠す。 */
+@media (max-width: 880px) and (max-height: 533.98px) {
+  #mapkey:has(~ :is(#rail, #stock):not([hidden])) {
+    display: none;
   }
 }
