@@ -321,16 +321,19 @@ function offer(next: City, title: string, label: string, note: string) {
     loadNotice();
     if (City.saveBlocked) save();
   };
+  // もう一度試しても、最初に消えた街を書き出せるように持ち続ける。
+  let lost: string | undefined;
   el("back").onclick = menu;
   el("swap").onclick = () => {
-    const { done, lost } = City.swap(city, next);
-    if (done) return change();
+    const result = City.swap(city, next);
+    if (result.done) return change();
+    const kept = (lost ??= result.lost);
     el("swap-error").innerHTML =
       `空き容量が足りないなどの理由で、街を替えられませんでした。先に都市メニューの「ファイルに保存」で、今の街を残してください。
-      ${lost === undefined ? "" : '<br>以前に残した街が、ブラウザから消えました。今ならファイルに残せます。<br><button id="lost">以前の街をファイルに保存</button>'}
+      ${kept === undefined ? "" : '<br>以前に残した街が、ブラウザから消えました。今ならファイルに残せます。<br><button id="lost">以前の街をファイルに保存</button>'}
       <br><button id="force">今の街を残さずに替える</button>`;
-    if (lost !== undefined)
-      el("lost").onclick = () => download(lost, "easy-cities-3d-previous.json");
+    if (kept !== undefined)
+      el("lost").onclick = () => download(kept, "easy-cities-3d-previous.json");
     el("force").onclick = () => {
       change();
       if (!City.saveBlocked) save();

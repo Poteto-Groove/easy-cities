@@ -274,22 +274,28 @@ export function trackFault(
   const id = (p: RailPoint) => p.z * n + p.x;
   if (![from, to, ...via, ...path].every((p) => onGrid(n, p))) return "point";
   if (!centers.has(id(from)) || !centers.has(id(to))) return "station";
-  const points = railPoints(path);
-  if (!points || points.length < 2) return "route";
-  if (!samePoint(points[0], from) || !samePoint(points[points.length - 1], to)) return "route";
-  const order = new Map(points.map((p, i) => [id(p), i]));
-  if (order.size < points.length) return "route";
+  const end = path.length - 1;
+  if (end < 1 || !samePoint(path[0], from) || !samePoint(path[end], to)) return "route";
+  // 往復を重ねた長い線路でも止まらないよう、展開せずにたどり、通れない点で打ち切る。
+  const order = new Map([[id(from), 0]]);
+  for (let i = 1; i <= end; i++) {
+    const [a, b] = [path[i - 1], path[i]];
+    const [dx, dz] = [Math.sign(b.x - a.x), Math.sign(b.z - a.z)];
+    if ((dx === 0) === (dz === 0)) return "route";
+    for (let { x, z } = a; x !== b.x || z !== b.z; x += dx, z += dz) {
+      const next = { x: x + dx, z: z + dz };
+      const cell = id(next);
+      const inside = i < end || !samePoint(next, b);
+      if (order.has(cell) || (inside && (centers.has(cell) || taken.has(cell)))) return "route";
+      if (crossesAirport(sites, x, z, next.x, next.z)) return "route";
+      order.set(cell, order.size);
+    }
+  }
   let last = 0;
   for (const p of via) {
     const at = order.get(id(p));
-    if (at === undefined || at <= last || at >= points.length - 1) return "point";
+    if (at === undefined || at <= last || at >= order.size - 1) return "point";
     last = at;
-  }
-  for (let i = 1; i < points.length; i++) {
-    if (i < points.length - 1 && (centers.has(id(points[i])) || taken.has(id(points[i]))))
-      return "route";
-    if (crossesAirport(sites, points[i - 1].x, points[i - 1].z, points[i].x, points[i].z))
-      return "route";
   }
   return null;
 }
@@ -581,16 +587,6 @@ export function readRail(raw: unknown, map: readonly number[][]): RailLoad {
   const taken = new Set<number>();
   const lineIds = new Set<number>();
   const names = new Set<string>();
-  // 往復を重ねた線路の展開で止まらないよう、先に長さを調べる。同じ点を通らない線路は格子点の
-  // 数より短く、線路どうしは重ならないため、正しいデータの合計は 2n² に届かない。
-  // 合計には、壊れた線路が混じっても正しい線路を残せるだけの余裕を持たせる。
-  let room = 8 * sites.n * sites.n;
-  const fits = (track: RailTrack) => {
-    const length = trackLength(track);
-    if (!track.path.every((p) => onGrid(sites.n, p)) || length > room) return false;
-    room -= length;
-    return true;
-  };
   for (const value of rawLines) {
     const stops = isRecord(value) ? readPoints(value.stops) : null;
     const ids = isRecord(value) ? list(value.tracks) : [];
@@ -619,7 +615,6 @@ export function readRail(raw: unknown, map: readonly number[][]): RailLoad {
         !track ||
         !linked ||
         part?.stops.some((p) => samePoint(p, b)) ||
-        !fits(track) ||
         trackFault(sites, track, taken)
       ) {
         dropped.tracks++;

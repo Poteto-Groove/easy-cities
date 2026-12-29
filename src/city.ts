@@ -503,14 +503,10 @@ export class City {
     )
       return { fault: "newer" };
     // 鉄道と在庫の版が壊れている街は、ブラウザの保存と同じく、その機能だけを止めて開く。
-    const { version } = data.state;
-    if (version !== undefined && !(isCount(version) && version)) return { fault: "broken" };
+    const { version, month } = data.state;
+    if (!isCount(version) || !version || !isCount(month)) return { fault: "broken" };
     const city = City.restore(data);
-    if (
-      !city ||
-      !isCount(city.engine.state.month) ||
-      !city.engine.state.map.every((row) => row.every((tile) => TILES.has(tile)))
-    )
+    if (!city?.engine.state.map.every((row) => row.every((tile) => TILES.has(tile))))
       return { fault: "broken" };
     return { city, savedAt };
   }

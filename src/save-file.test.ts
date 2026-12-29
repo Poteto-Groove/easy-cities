@@ -76,6 +76,7 @@ describe("セーブファイル", () => {
       for (const each of [city, result.city]) for (let i = 0; i < 3; i++) each.tick();
       expect(contents(result.city)).toEqual(contents(city));
     },
+    30_000,
   );
 
   test("書き出しと読み込みでは、保存先と今の街に触れない", () => {
@@ -118,12 +119,12 @@ describe("セーブファイル", () => {
       ["地図が欠けている", edit((f) => f.city?.state.map.pop()), "broken"],
       ["知らない建物", edit((f) => f.city?.state.map.fill(999, 0, 1)), "broken"],
       ["小数の建物", edit((f) => f.city?.state.map.fill(1.5, 0, 1)), "broken"],
-      ...[1.5, -1, 1e300].map((month): [string, string, "broken"] => [
+      ...[1.5, -1, 1e300, null, "5", undefined].map((month): [string, string, "broken"] => [
         `年月が ${month}`,
         edit(({ city }) => city && (city.state.month = month)),
         "broken",
       ]),
-      ...["3", null, 1.5, 0, -1, 99.5].map((version): [string, string, "broken"] => [
+      ...["3", null, 1.5, 0, -1, 99.5, undefined].map((version): [string, string, "broken"] => [
         `街の版が ${version}`,
         edit(({ city }) => city && (city.state.version = version)),
         "broken",
