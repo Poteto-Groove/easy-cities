@@ -5,13 +5,14 @@
  *
  * 控えには利用者 ID が入る。リポジトリの外に置き、復元が済んだら消す。
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { getPlatformProxy, unstable_readConfig } from "wrangler";
 import { Store } from "../src/store.ts";
-import { type BackupFile, parseBackup } from "./backup-file.ts";
+import { type BackupFile, isInside, parseBackup, type Target } from "./backup-file.ts";
 
 const COMMANDS = ["backup", "backup-journal", "restore", "rebuild"] as const;
 const ENVS = ["dev", "production"] as const;
@@ -34,103 +35,126 @@ function options() {
   const env = ENVS.find((name) => name === values.env);
   const { database, file, local } = values;
   if (!command || positionals.length !== 1 || !env || !database || !file) throw new Error(USAGE);
-  const path = resolve(file);
-  const inside = relative(resolve(server, ".."), path);
-  if (!inside.startsWith("..") && !isAbsolute(inside))
+  const path = resolve(realpathSync(dirname(resolve(file))), basename(file));
+  if (isInside(realpathSync(resolve(server, "..")), path))
     throw new Error("控えには利用者 ID が入ります。リポジトリの外を指定してください。");
   return { command, env, database, path, local };
 }
 
-/** 設定から対象のデータベースを選び、名前を照合してからつなぐ。 */
-async function connect(env: (typeof ENVS)[number], database: string, local: boolean) {
+/** 設定から対象のデータベースを選び、名前を照合する。 */
+function find(env: (typeof ENVS)[number], database: string, local: boolean) {
   const config = unstable_readConfig({
     config: resolve(server, "wrangler.jsonc"),
     ...(env === "dev" && { env }),
   });
   const binding = config.d1_databases.find((each) => each.binding === "DB");
-  if (binding?.database_name !== database)
+  if (binding?.database_name !== database || !binding.database_id)
     throw new Error(
       `${env} のデータベースは ${binding?.database_name} です。${database} ではありません。`,
     );
-  // データベースだけの設定を作り、秘密の値や経路には触れない。
+  const target: Target = { database, id: binding.database_id, remote: !local };
+  const { compatibility_date, account_id } = config;
+  return { target, base: { name: "easy-cities-recover", compatibility_date, account_id } };
+}
+
+/** データベースだけの設定を作ってつなぐ。同時に動かしても混ざらないよう、設定は実行ごとに分ける。 */
+async function connect({ target, base }: ReturnType<typeof find>) {
+  const { database, id, remote } = target;
   const folder = resolve(server, ".wrangler");
   mkdirSync(folder, { recursive: true });
-  const configPath = resolve(folder, "recover.json");
-  const { compatibility_date, account_id } = config;
-  writeFileSync(
-    configPath,
-    JSON.stringify({
-      name: "easy-cities-recover",
-      compatibility_date,
-      account_id,
-      d1_databases: [
-        {
-          binding: "DB",
-          database_name: database,
-          database_id: binding.database_id,
-          remote: !local,
-        },
-      ],
-    }),
+  const configPath = resolve(folder, `recover-${crypto.randomUUID()}.json`);
+  const db = { binding: "DB", database_name: database, database_id: id, remote };
+  writeFileSync(configPath, JSON.stringify({ ...base, d1_databases: [db] }), { flag: "wx" });
+  try {
+    const proxy = await getPlatformProxy<{ DB: D1Database }>({
+      configPath,
+      persist: { path: resolve(folder, "state/v3") },
+      remoteBindings: remote,
+    });
+    const close = async () => {
+      await proxy.dispose();
+      rmSync(configPath);
+    };
+    return { db: proxy.env.DB, close };
+  } catch (error) {
+    rmSync(configPath);
+    throw error;
+  }
+}
+
+type Contents = Pick<BackupFile, "journal" | "people">;
+async function read(store: Store, journalOnly: boolean): Promise<Contents> {
+  if (journalOnly) return { journal: await store.journal(), people: null };
+  const { journal, ...people } = await store.backup();
+  return { journal, people };
+}
+
+async function backup(store: Store, target: Target, path: string, journalOnly: boolean) {
+  const contents = await read(store, journalOnly);
+  if (target.remote) {
+    // 止める前に始まった要求が、控えた後に書き込んでいないかを確かめる。
+    console.log("ほかの書き込みがないことを、1分待って確かめます。");
+    await sleep(60_000);
+    if (JSON.stringify(await read(store, journalOnly)) !== JSON.stringify(contents))
+      throw new Error("控えている間に内容が変わりました。API が止まっているかを確かめてください。");
+  }
+  const file: BackupFile = { target, takenAt: new Date().toISOString(), ...contents };
+  // 前の控えを上書きしない。
+  writeFileSync(path, JSON.stringify(file), { flag: "wx", mode: 0o600 });
+  parseBackup(readFileSync(path, "utf8"), target, Date.now());
+  const { people, journal } = contents;
+  console.log(
+    `控えました: アカウント ${people?.accounts.length ?? "なし"}、ログイン先 ${people?.identities.length ?? "なし"}、記録 ${journal.length}`,
   );
-  return getPlatformProxy<{ DB: D1Database }>({
-    configPath,
-    persist: { path: resolve(folder, "state/v3") },
-    remoteBindings: !local,
-  });
+}
+
+async function recover(db: D1Database, store: Store, saved: BackupFile, whole: boolean) {
+  const { journal, people } = saved;
+  const lastOf = (rows: { seq: number }[]) => rows.at(-1)?.seq ?? 0;
+  const last = lastOf(await store.journal());
+  // 控えより新しい記録があるのは、復元していないか、控えが古いとき。
+  if (last > lastOf(journal))
+    throw new Error(
+      "データベースに、控えより新しい記録があります。控えと復元した時点を確かめてください。",
+    );
+  const newTag = () => crypto.randomUUID();
+  if (!whole) console.log(`やり直す記録: ${journal.filter(({ seq }) => seq > last).length} 件`);
+  const orphans =
+    whole && people
+      ? await store.restore({ ...people, journal }, newTag)
+      : await store.rebuild(journal, newTag);
+  const { results } = await db
+    .prepare(
+      `SELECT (SELECT count(*) FROM accounts) AS accounts, (SELECT count(*) FROM identities) AS identities,
+              (SELECT count(*) FROM saves) AS saves, (SELECT count(*) FROM sessions) AS sessions,
+              (SELECT count(*) FROM pending) AS pending`,
+    )
+    .all<Record<string, number>>();
+  console.log("今の行数:", results[0]);
+  if (orphans)
+    throw new Error(
+      `ログイン先のないアカウントが ${orphans} 件あります。API を再開しないでください。`,
+    );
+  console.log("終わりました。ログイン先のないアカウントは0件です。");
 }
 
 async function main(): Promise<void> {
   const { command, env, database, path, local } = options();
+  const found = find(env, database, local);
+  const { target } = found;
+  const writes = command === "restore" || command === "rebuild";
   // つなぐ前に、控えを使えることを確かめる。
-  const saved =
-    command === "restore" || command === "rebuild"
-      ? parseBackup(readFileSync(path, "utf8"), database)
-      : null;
+  const saved = writes ? parseBackup(readFileSync(path, "utf8"), target, Date.now()) : null;
   if (command === "restore" && !saved?.people)
     throw new Error("この控えには記録しかありません。rebuild を使ってください。");
-  const { env: bindings, dispose } = await connect(env, database, local);
+  console.log(`対象: ${database}（${local ? "手元" : "Cloudflare"}）`);
+  const { db, close } = await connect(found);
   try {
-    const store = new Store(bindings.DB);
-    console.log(`対象: ${database}（${local ? "手元" : "Cloudflare"}）`);
-    if (!saved) {
-      const { journal, ...people } =
-        command === "backup"
-          ? await store.backup()
-          : { journal: await store.journal(), accounts: null, identities: null };
-      const file: BackupFile = {
-        database,
-        takenAt: new Date().toISOString(),
-        journal,
-        people: people.accounts && people.identities ? people : null,
-      };
-      // 前の控えを上書きしない。
-      writeFileSync(path, JSON.stringify(file), { flag: "wx", mode: 0o600 });
-      parseBackup(readFileSync(path, "utf8"), database);
-      console.log(
-        `控えました: アカウント ${people.accounts?.length ?? "なし"}、ログイン先 ${people.identities?.length ?? "なし"}、記録 ${journal.length}`,
-      );
-      return;
-    }
-    const newTag = () => crypto.randomUUID();
-    const { journal, people } = saved;
-    const orphans =
-      command === "restore" && people
-        ? await store.restore({ ...people, journal }, newTag)
-        : await store.rebuild(journal, newTag);
-    const { results } = await bindings.DB.prepare(
-      `SELECT (SELECT count(*) FROM accounts) AS accounts, (SELECT count(*) FROM identities) AS identities,
-              (SELECT count(*) FROM saves) AS saves, (SELECT count(*) FROM sessions) AS sessions,
-              (SELECT count(*) FROM pending) AS pending`,
-    ).all<Record<string, number>>();
-    console.log("今の行数:", results[0]);
-    if (orphans)
-      throw new Error(
-        `ログイン先のないアカウントが ${orphans} 件あります。API を再開しないでください。`,
-      );
-    console.log("終わりました。ログイン先のないアカウントは0件です。");
+    const store = new Store(db);
+    if (saved) await recover(db, store, saved, command === "restore");
+    else await backup(store, target, path, command === "backup-journal");
   } finally {
-    await dispose();
+    await close();
   }
 }
 
