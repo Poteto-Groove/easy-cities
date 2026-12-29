@@ -110,6 +110,7 @@ export type PutResult =
   | { status: "limited" };
 
 const SUMMARY = "generation, saved_at, kept, population, money, month, map_size, hash";
+const JOURNAL = "SELECT seq, kind, account_id, provider, subject, at FROM journal ORDER BY seq";
 const LATEST = `SELECT ${SUMMARY} FROM saves WHERE account_id = ?1 ORDER BY generation DESC LIMIT 1`;
 
 const summary = (row: SummaryRow): Summary => ({
@@ -663,15 +664,18 @@ export class Store {
     const [accounts, identities, journal] = await this.#db.batch<Record<string, unknown>>([
       this.#db.prepare("SELECT id, created_at, generation, sync_day, sync_count FROM accounts"),
       this.#db.prepare("SELECT provider, subject, account_id, linked_at FROM identities"),
-      this.#db.prepare(
-        "SELECT seq, kind, account_id, provider, subject, at FROM journal ORDER BY seq",
-      ),
+      this.#db.prepare(JOURNAL),
     ]);
     return {
       accounts: accounts.results,
       identities: identities.results,
       journal: journal.results,
     } as unknown as Backup;
+  }
+
+  /** 記録だけを控える。accounts か identities を読めないときに使う。 */
+  async journal(): Promise<JournalRow[]> {
+    return (await this.#db.prepare(JOURNAL).all<JournalRow>()).results;
   }
 
   /** 復元した後に、アカウント、ログイン先、記録を控えの内容に置き換える。ログイン先のないアカウントの数を返す。 */

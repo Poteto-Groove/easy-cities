@@ -17,6 +17,8 @@
   ],
   "vars": {
     "APP_ORIGIN": "https://cities.poteto.eat",
+    // 復元の間だけ、配信するときに `--var API_STOPPED:1` を付けて API を止める。
+    "API_STOPPED": "0",
   },
   // 値は `wrangler secret put` で入れる。手元では .dev.vars に書く（.dev.vars.example を写す）。
   "secrets": {
@@ -60,6 +62,7 @@
       ],
       "vars": {
         "APP_ORIGIN": "https://cities-dev.poteto.eat",
+        "API_STOPPED": "0",
       },
       "secrets": {
         "required": [
