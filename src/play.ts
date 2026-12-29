@@ -87,9 +87,9 @@ ${icon("smile")}<span>快適度<strong id="comfort"></strong></span></button>
 <section id="rail" class="panel" aria-label="鉄道路線" hidden></section>
 <section id="stock" class="panel" aria-labelledby="stock-title" hidden><h2 id="stock-title"></h2>${btn("close", "閉じる", "stock-close")}<div id="stock-body"></div></section>
 <dialog id="modal" aria-labelledby="dialog-title"><div id="content"></div>${btn("close", "閉じる")}</dialog>
-<dialog id="away" aria-labelledby="away-title"><h2 id="away-title">別のタブで遊んでいます</h2>
+<dialog id="away" aria-labelledby="away-title" aria-describedby="away-text"><h2 id="away-title">別のタブで遊んでいます</h2>
 <p id="away-text" role="status"></p>
-<p><button id="away-take">このタブで遊ぶ</button> <button id="away-file">この街をファイルに保存</button></p></dialog>`;
+<p><button id="away-take">このタブで遊ぶ</button></p></dialog>`;
 const dialog = el("modal") as HTMLDialogElement;
 const awayDialog = el("away") as HTMLDialogElement;
 let speed = 1,
@@ -751,10 +751,10 @@ window.onkeydown = (e) => {
 window.onresize = () => world.resize();
 const AWAY: Record<Away, string> = {
   busy: "街が消えないように、同時に遊べるタブは1つだけです。このタブに切り替えると、もう一方のタブの続きから遊べます。",
-  taken:
-    "街が消えないように、同時に遊べるタブは1つだけです。このタブに切り替えると、もう一方のタブの続きから遊べます。",
   refused:
     "もう一方のタブが街を保存できないため、切り替えられません。そのタブの都市メニューで「ファイルに保存」してから閉じ、もう一度お試しください。",
+  slow: "もう一方のタブから返事がありません。そのタブを一度開くか、閉じてください。自動で切り替わります。",
+  failed: "このタブで遊べるかを確かめられませんでした。もう一度お試しください。",
 };
 /** このタブで遊んでいるか。確かめている間と、別のタブで遊んでいる間は、時間を止める。 */
 let playing = false;
@@ -768,23 +768,20 @@ const tab = guardTab({
     if (next) {
       replace(next);
       loadNotice();
+      if (state().gameOver) menu();
     } else if (City.saveBlocked) save();
   },
   onAway(reason) {
     playing = false;
     el("away-text").textContent = AWAY[reason];
-    (el("away-take") as HTMLButtonElement).disabled = false;
-    el("away-file").hidden = reason !== "taken";
     if (!awayDialog.open) awayDialog.showModal();
   },
 });
 City.mayWrite = tab.holds;
 el("away-take").onclick = () => {
-  (el("away-take") as HTMLButtonElement).disabled = true;
   el("away-text").textContent = "切り替えています…";
   tab.take();
 };
-el("away-file").onclick = () => download(city.toFile(new Date()), fileName(state().month));
 awayDialog.oncancel = (e) => e.preventDefault();
 // Esc を続けて押すと、ブラウザが断りなく閉じることがある。
 awayDialog.onclose = () => {

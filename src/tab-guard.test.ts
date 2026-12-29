@@ -5,77 +5,82 @@ import { guardTab, type Away, type TabEnvironment } from "./tab-guard";
 const KEY = "easy-cities-3d-v2";
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
-/** 1つのブラウザ。ロック、放送、保存領域を、開いたタブで共有する。 */
+/** 1つのブラウザ。ロックと放送を、開いたタブで共有する。どちらも遅れて届く。 */
 function browser() {
-  const items = new Map<string, string>();
-  const storage = {
-    getItem: (key: string) => items.get(key) ?? null,
-    setItem: (key: string, value: string) => void items.set(key, value),
-  };
-  type Held = { lose: (reason: Error) => void };
-  let held: Held | null = null;
-  const queue: (() => void)[] = [];
-  const next = () => {
-    held = null;
-    queue.shift()?.();
-  };
+  let held = false;
+  let broken = false;
+  let queue: (() => void)[] = [];
   /** Web Locks のうち、使う部分だけ。 */
-  const request = (_: string, options: LockOptions, callback: (lock: Lock | null) => unknown) =>
-    new Promise<unknown>((resolve, reject) => {
-      const grant = () => {
-        const mine: Held = { lose: reject };
-        held = mine;
-        void Promise.resolve(callback({ mode: "exclusive", name: "" })).then((value) => {
-          resolve(value);
-          if (held === mine) next();
+  const request = async (
+    _: string,
+    options: LockOptions,
+    callback: (lock: Lock | null) => unknown,
+  ) => {
+    await Promise.resolve();
+    if (broken) throw new Error("ロックを使えません");
+    if (held && options.ifAvailable) return callback(null);
+    if (held)
+      await new Promise<void>((resolve, reject) => {
+        queue.push(resolve);
+        options.signal?.addEventListener("abort", () => {
+          queue = queue.filter((other) => other !== resolve);
+          reject(new Error("中止しました"));
         });
-      };
-      if (options.steal) {
-        held?.lose(new Error("stolen"));
-        return grant();
-      }
-      if (!held) return grant();
-      if (options.ifAvailable) return resolve(callback(null));
-      queue.push(grant);
-      options.signal?.addEventListener("abort", () => {
-        const at = queue.indexOf(grant);
-        if (at >= 0) queue.splice(at, 1);
-        reject(new Error("aborted"));
       });
-    });
-  const channels: (TabEnvironment["channel"] & { frozen: boolean })[] = [];
-  let count = 0;
+    held = true;
+    try {
+      return await callback({ mode: "exclusive", name: "" });
+    } finally {
+      held = false;
+      queue.shift()?.();
+    }
+  };
+  type Port = TabEnvironment["channel"] & { frozen: boolean; missed: string[] };
+  const ports: Port[] = [];
   function open(handOver = () => true) {
     const log: (Away | "own")[] = [];
-    const channel: TabEnvironment["channel"] & { frozen: boolean } = {
+    const channel: Port = {
       onmessage: null,
       frozen: false,
+      missed: [],
       postMessage(data) {
-        for (const other of channels)
-          if (other !== channel && !other.frozen)
-            void Promise.resolve().then(() =>
-              other.onmessage?.(new MessageEvent("message", { data })),
-            );
+        for (const other of ports)
+          if (other === channel) continue;
+          else if (other.frozen) other.missed.push(data);
+          else queueMicrotask(() => other.onmessage?.(new MessageEvent("message", { data })));
       },
     };
-    channels.push(channel);
+    ports.push(channel);
     const guard = guardTab(
       { handOver, onOwn: () => log.push("own"), onAway: (reason) => log.push(reason) },
-      // 型の上書き（overload）を持つ本物と、使い方が同じことだけを合わせる。
-      {
-        id: `tab-${++count}`,
-        locks: { request: request as LockManager["request"] },
-        channel,
-        storage,
-      },
+      { locks: { request: request as LockManager["request"] }, channel },
     );
-    return { guard, log, channel };
+    const thaw = () => {
+      channel.frozen = false;
+      for (const data of channel.missed.splice(0))
+        channel.onmessage?.(new MessageEvent("message", { data }));
+    };
+    return { guard, log, channel, thaw };
   }
-  return { open, storage, items };
+  /** 順に開いたタブ。最初のタブが遊んでいる。 */
+  async function tabs(...saves: (() => boolean)[]) {
+    const opened = saves.map((save) => open(save));
+    for (const { guard } of opened) {
+      guard.start();
+      await settle();
+    }
+    return opened;
+  }
+  return { open, tabs, fail: (value: boolean) => (broken = value) };
 }
+const yes = () => true;
+const last = (log: string[]) => log[log.length - 1];
+const holders = (tabs: { guard: { holds: () => boolean } }[]) =>
+  tabs.map(({ guard }) => guard.holds());
 
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.spyOn(console, "log").mockImplementation(() => {});
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -86,88 +91,119 @@ afterEach(() => {
 
 describe("保存できるタブ", () => {
   test("最初のタブだけが保存でき、後から開いたタブには知らせる", async () => {
-    const { open } = browser();
-    const [a, b] = [open(), open()];
-    expect(a.guard.holds()).toBe(false);
-    a.guard.start();
-    b.guard.start();
-    await settle();
-    expect([a.log, b.log]).toEqual([["own"], ["busy"]]);
-    expect([a.guard.holds(), b.guard.holds()]).toEqual([true, false]);
+    const { open, tabs } = browser();
+    expect(open().guard.holds()).toBe(false);
+    const both = await tabs(yes, yes);
+    expect(both.map(({ log }) => log)).toEqual([["own"], ["busy"]]);
+    expect(holders(both)).toEqual([true, false]);
   });
 
-  test("切り替えを頼むと、相手が保存してから譲る", async () => {
-    const { open } = browser();
-    const save = vi.fn(() => true);
-    const [a, b] = [open(save), open()];
-    a.guard.start();
-    b.guard.start();
+  test("切り替えを頼むと、相手が保存してから譲る。元のタブにも戻せる", async () => {
+    const save = vi.fn(yes);
+    const both = await browser().tabs(save, yes);
+    const [a, b] = both;
     b.guard.take();
     await settle();
     expect(save).toHaveBeenCalledTimes(1);
     expect([a.log, b.log]).toEqual([
-      ["own", "taken"],
+      ["own", "busy"],
       ["busy", "own"],
     ]);
-    expect([a.guard.holds(), b.guard.holds()]).toEqual([false, true]);
-    // 待ち時間が過ぎても、もう一度奪わない。元のタブにも戻せる。
+    expect(holders(both)).toEqual([false, true]);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(b.log).toHaveLength(2);
     a.guard.take();
     await settle();
-    expect([a.guard.holds(), b.guard.holds()]).toEqual([true, false]);
+    expect(holders(both)).toEqual([true, false]);
   });
 
-  test("相手が街を保存できなければ、奪わない", async () => {
-    const { open } = browser();
-    const [a, b] = [open(() => false), open()];
-    a.guard.start();
-    b.guard.start();
+  test("相手が街を保存できなければ切り替えない。保存できるようになれば、頼み直せる", async () => {
+    let room = false;
+    const both = await browser().tabs(() => room, yes);
+    const [a, b] = both;
     b.guard.take();
     await vi.advanceTimersByTimeAsync(10_000);
     expect([a.log, b.log]).toEqual([["own"], ["busy", "refused"]]);
-    expect([a.guard.holds(), b.guard.holds()]).toEqual([true, false]);
+    expect(holders(both)).toEqual([true, false]);
+    room = true;
+    b.guard.take();
+    await settle();
+    expect(holders(both)).toEqual([false, true]);
   });
 
-  test("相手が止まっていれば、待ってから奪う。相手は、知らせが届く前でも保存できない", async () => {
-    const { open } = browser();
-    const [a, b] = [open(), open()];
-    a.guard.start();
-    b.guard.start();
+  test("相手が止まっていても奪わない。動き出すと、保存してから譲る", async () => {
+    const save = vi.fn(yes);
+    const both = await browser().tabs(save, yes);
+    const [a, b] = both;
     a.channel.frozen = true;
     b.guard.take();
-    await vi.advanceTimersByTimeAsync(2900);
-    expect(b.guard.holds()).toBe(false);
-    vi.advanceTimersByTime(200);
-    expect(b.guard.holds()).toBe(true);
-    expect(a.log).toEqual(["own"]);
-    expect(a.guard.holds()).toBe(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(holders(both)).toEqual([true, false]);
+    expect(b.log.slice(0, 2)).toEqual(["busy", "slow"]);
+    a.thaw();
     await settle();
-    expect(a.log).toEqual(["own", "taken"]);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(holders(both)).toEqual([false, true]);
+    expect(last(b.log)).toBe("own");
   });
 
-  test("閉じたタブの後は、次のタブがすぐ使える", async () => {
-    const { open } = browser();
-    const [a, b] = [open(), open()];
-    a.guard.start();
+  test("待っている間に相手が閉じると、切り替わる", async () => {
+    const both = await browser().tabs(yes, yes);
+    const [a, b] = both;
+    a.channel.frozen = true;
+    b.guard.take();
+    await vi.advanceTimersByTimeAsync(4000);
     a.guard.leave();
     await settle();
-    b.guard.start();
-    expect(b.log).toEqual(["own"]);
+    expect(holders(both)).toEqual([false, true]);
     expect(a.log).toEqual(["own"]);
-    expect(a.guard.holds()).toBe(false);
   });
 
-  test("目印を書く空きがなくても保存を止めない。機能のないブラウザでは、いつでも保存できる", () => {
-    const { open, storage } = browser();
-    storage.setItem = () => {
-      throw new Error("quota");
-    };
-    const a = open();
-    a.guard.start();
-    expect(a.guard.holds()).toBe(true);
+  test("3つのタブが続けて頼んでも、保存できるのは1つで、待ったままのタブを残さない", async () => {
+    const all = await browser().tabs(yes, yes, yes);
+    const [, b, c] = all;
+    b.guard.take();
+    c.guard.take();
+    for (let i = 0; i < 5; i++) {
+      await settle();
+      expect(holders(all).filter(Boolean).length).toBeLessThanOrEqual(1);
+    }
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(holders(all).filter(Boolean)).toHaveLength(1);
+    for (const { guard, log } of all) expect(last(log)).toBe(guard.holds() ? "own" : "busy");
+  });
+
+  test("待つのをやめて閉じた後に、ロックを持ち続けない", async () => {
+    const both = await browser().tabs(yes, yes);
+    const [a, b] = both;
+    b.guard.take();
+    b.guard.leave();
+    a.guard.leave();
+    await settle();
+    expect(holders(both)).toEqual([false, false]);
+    // 「戻る」で開き直したとき。
+    b.guard.start();
+    await settle();
+    expect(holders(both)).toEqual([false, true]);
+  });
+
+  test("ロックの要求に失敗したら知らせ、もう一度頼める", async () => {
+    const { tabs, fail } = browser();
+    fail(true);
+    const [a] = await tabs(yes);
+    expect(a.log).toEqual(["failed"]);
+    a.guard.take();
+    await settle();
+    expect(a.log).toEqual(["failed", "failed"]);
+    fail(false);
+    a.guard.take();
+    await settle();
+    expect(last(a.log)).toBe("own");
+  });
+
+  test("機能のないブラウザでは、いつでも保存できる", () => {
     const onOwn = vi.fn();
-    const old = guardTab({ handOver: () => true, onOwn, onAway: () => {} }, null);
+    const old = guardTab({ handOver: yes, onOwn, onAway: () => {} }, null);
     old.start();
     expect(onOwn).toHaveBeenCalledTimes(1);
     expect(old.holds()).toBe(true);
@@ -175,10 +211,18 @@ describe("保存できるタブ", () => {
 });
 
 describe("街の保存", () => {
+  function storage() {
+    const items = new Map<string, string>();
+    const store = {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => void items.set(key, value),
+    };
+    vi.stubGlobal("localStorage", store);
+    return { items, store };
+  }
+
   test("保存できないタブは、保存も、街の入れ替えも、退避もしない", () => {
-    vi.spyOn(console, "log").mockImplementation(() => {});
-    const { storage, items } = browser();
-    vi.stubGlobal("localStorage", storage);
+    const { items } = storage();
     const city = new City(true, "small");
     expect(city.save()).toBe(true);
     const before = new Map(items);
@@ -191,16 +235,34 @@ describe("街の保存", () => {
   });
 
   test("別のタブが保存先を書き換えたことが分かる", () => {
-    vi.spyOn(console, "log").mockImplementation(() => {});
-    const { storage } = browser();
-    vi.stubGlobal("localStorage", storage);
+    const { store } = storage();
     const city = new City(true, "small");
     city.save();
     expect(City.changedElsewhere).toBe(false);
-    storage.setItem(KEY, "{}");
+    store.setItem(KEY, "{}");
     expect(City.changedElsewhere).toBe(true);
     City.load();
     expect(City.changedElsewhere).toBe(false);
+    expect(City.setAside()).toBe(true);
+  });
+
+  test("保存先を確かめられなければ、読み直せるまで保存しない", () => {
+    const { store, items } = storage();
+    const city = new City(true, "small");
     city.save();
+    const { getItem } = store;
+    store.getItem = () => {
+      throw new Error("読めません");
+    };
+    // 変わったとみなして読み直し、それにも失敗するので保存が止まる。
+    expect(City.changedElsewhere).toBe(true);
+    expect(City.load()).toBeNull();
+    store.getItem = getItem;
+    const before = items.get(KEY);
+    city.engine.state.money = 1;
+    expect(city.save()).toBe(false);
+    expect(items.get(KEY)).toBe(before);
+    expect(City.load()).not.toBeNull();
+    expect(city.save()).toBe(true);
   });
 });

@@ -421,12 +421,12 @@ export class City {
   /** このタブが保存してよいか。複数のタブが、互いの街を上書きしないようにする。 */
   static mayWrite: () => boolean = () => true;
 
-  /** このタブが最後に読み書きした後に、別のタブが保存したか。確かめられなければ false。 */
+  /** このタブが最後に読み書きした後に、別のタブが保存したか。確かめられなければ true とし、読み直させる。 */
   static get changedElsewhere(): boolean {
     try {
       return localStorage.getItem(SAVE_KEY) !== seen;
     } catch {
-      return false;
+      return true;
     }
   }
 
@@ -477,11 +477,9 @@ export class City {
   }
 
   save(): boolean {
-    if (City.saveBlocked) return false;
+    if (City.saveBlocked || !City.mayWrite()) return false;
     try {
       const raw = JSON.stringify(this.pack());
-      // 確かめてから書くまでの間に、ほかの処理を挟まない。
-      if (!City.mayWrite()) return false;
       localStorage.setItem(SAVE_KEY, raw);
       seen = raw;
       return true;
