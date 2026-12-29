@@ -144,5 +144,5 @@ GitHub App ではなく [OAuth App](https://docs.github.com/en/apps/oauth-apps/b
 
 ### 公開の承認を得た後
 
-1. [回数の制限](https://developers.cloudflare.com/waf/rate-limiting-rules/)を1つ作る。無料プランで条件に使えるのはパスだけなので、`poteto.eat` の全ホストの `/api/` に掛かる。先に、既存の規則と、`/api/` を使うほかのホストがないかを確かめる。数えるのは IP アドレスごと、期間は10秒。回数は、検証環境で通常の操作を測って決める。正しい利用者を止めてしまったら、規則を無効にする。
+1. [回数の制限](https://developers.cloudflare.com/waf/rate-limiting-rules/)を1つ作る。無料プランではホスト名を条件に指定できないため、`poteto.eat` の全ホストの `/api/` に掛かる。先に、既存の規則と、`/api/` を使うほかのホストがないかを確かめる。数えるのは IP アドレスごと、期間は10秒。回数は、検証環境で通常の操作を測って決める。正しい利用者を止めてしまったら、規則を無効にする。
 2. `cities.poteto.eat` を Worker につなぐ。**この時点でゲームが公開される。** 戻すときはドメインを外す。
