@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import type { City } from "../../src/city";
+import { planCommute } from "../../src/commute";
 import { TileType as T } from "../../src/constants";
 import { mulberry32 } from "../../src/rng";
 import {
@@ -15,7 +17,7 @@ import {
   withRandom,
   withStorage,
 } from "./cities";
-import { play, saveMonthEve, saveMonthMatches, summarize } from "./measure";
+import { digest, play, saveMonthEve, saveMonthMatches, summarize } from "./measure";
 
 beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -83,6 +85,70 @@ describe("比較用の都市", () => {
     expect(outcome(other)).not.toBe(end);
   });
 });
+
+describe("配送のない都市との比較", () => {
+  /** 自動配送を入れる前（c7fe1a7）の、開始時と12か月後の照合値。先頭16桁。 */
+  const BEFORE: Record<string, [start: string, end: string]> = {
+    "initial-64": ["8fea476b3f8e5b81", "6285b76e110f1e51"],
+    "initial-128": ["b4982da4bd7cdab1", "526d5d6fab660098"],
+    "initial-256": ["4f9d6f0f1d272138", "4b38b983e8b49e0c"],
+    "dense-64": ["258741d572dc0660", "f6205c4fffe699a4"],
+    "dense-128": ["9b82171bb3f69f78", "762b1b06833f9bd6"],
+    "dense-256": ["fd75280789aafa82", "d2f92c77fc81021e"],
+  };
+  /** 在庫と配送は動かしたまま、トラックの負荷だけを通勤に渡さない。 */
+  const ignoreTrucks = (city: City) => {
+    const { engine } = city;
+    city.commute = (rail = engine.rail) =>
+      planCommute({ map: engine.state.map, allowed: engine.canDevelop, rail });
+    return city;
+  };
+  const hash = async (city: City) => (await digest(outcome(city))).slice(0, 16);
+
+  test.each(FIXTURES)(
+    "$id は、トラックの負荷を渡さなければ12か月後も導入前と一致する",
+    { timeout: 30_000 },
+    async (spec) => {
+      const { saved } = createFixture(spec);
+      const [start, end] = BEFORE[spec.id];
+      expect(await hash(openCity(saved))).toBe(start);
+      const city = play(saved, (each) => ignoreTrucks(each).tick());
+      expect(await hash(city)).toBe(end);
+      // 配送そのものは動いている。
+      expect(city.engine.inventory?.transit.length).toBeGreaterThan(0);
+    },
+  );
+});
+
+test.each(["dense-64", "dense-128"])(
+  "%s は、地図と用途を固定すると、12か月のうちに混雑の判定が止まる",
+  { timeout: 30_000 },
+  (id) => {
+    const spec = FIXTURES.find((fixture) => fixture.id === id);
+    if (!spec) throw new Error("都市がありません");
+    const city = openCity(createFixture(spec).saved);
+    const { engine } = city;
+    engine.grow = () => {};
+    city.autoStreets = false;
+    const map = engine.state.map.join();
+    /** 月次処理の中で決まった判定。 */
+    const levels: string[] = [];
+    const commute = city.commute.bind(city);
+    city.commute = (rail) => {
+      const result = commute(rail);
+      levels.push(result.levels.join(""));
+      return result;
+    };
+    withRandom(mulberry32(MONTH_SEED), () => {
+      for (let i = 0; i < 12; i++) city.tick();
+    });
+    expect(engine.state.map.join()).toBe(map);
+    // トラックの負荷で判定が変わる月のあと、7か月目からは同じままになる。
+    // 13か月目より後は、需要の余りを配る店が月ごとにずれるため、容量の境目の数マスが入れ替わることがある。
+    expect(new Set(levels.slice(0, 7)).size).toBeGreaterThan(1);
+    expect(new Set(levels.slice(6)).size).toBe(1);
+  },
+);
 
 test("失敗しても、乱数と保存先を元に戻す", () => {
   const random = Math.random;

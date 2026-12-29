@@ -2,6 +2,7 @@ import * as T from "three";
 import { buildingAt, type Box } from "./models";
 import { BUILDING_SIZES, isRoad, RAIL_MODEL, TileType } from "./constants";
 import { CommuteState, planCommute, type Commute } from "./commute";
+import { truckLoad } from "./delivery";
 import type { GameEngine } from "./engine";
 import { railPoints, type RailPoint } from "./rail";
 import { Traffic } from "./traffic";
@@ -472,6 +473,7 @@ export class World {
       map: s.map,
       allowed: engine.canDevelop,
       rail: engine.rail,
+      load: truckLoad(engine),
     });
     this.commute = commute;
     this.traffic.rebuild(engine, commute.levels);

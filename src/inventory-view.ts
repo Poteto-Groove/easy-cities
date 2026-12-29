@@ -34,7 +34,8 @@ export type CityStockView = {
 };
 
 export const NO_REPORT = "次の月次更新後に表示";
-export const NO_EFFECT = "配送は未実装。欠品や満庫は税収・成長に影響しません";
+export const NO_EFFECT =
+  "売上と欠品は、まだ税収と街の成長に影響しません。トラックは道路を混ませます";
 const NAMES: Record<BusinessKind, string> = { factory: "工場", shop: "商店" };
 
 /** GameState.month を、都市の開始を2026年1月とする年月にする。 */
@@ -94,8 +95,8 @@ function lastMonth(row: BusinessMonth) {
 /** 工場が止まった理由。能力より生産が少なければ満庫、能力そのものがなければ人手不足。 */
 function factoryNote({ produced, staffed, rate }: BusinessMonth): string {
   if (!staffed) return "人手不足で停止。道路と、働き手の通いやすさを確かめましょう";
-  if (!produced) return "満庫で停止。商品はまだ運び出せません";
-  if (produced < staffed) return "月の途中で満庫になり停止。商品はまだ運び出せません";
+  if (!produced) return "満庫で停止。倉庫が空くと、生産を再開します";
+  if (produced < staffed) return "月の途中で満庫になり停止。倉庫が空くと、生産を再開します";
   return rate < 1 ? "稼働中。働き手が増えると、生産も増えます" : "稼働中";
 }
 
@@ -109,7 +110,11 @@ function unmet({
     { label: "買えなかった", amount: lackOfShops + lackOfStaff + lackOfStock },
     { label: "うち店が足りない", amount: lackOfShops, hint: "近くに商業区を増やしましょう" },
     { label: "うち人手不足", amount: lackOfStaff, hint: "店に通勤しやすくしましょう" },
-    { label: "うち欠品", amount: lackOfStock, hint: "商品の配送が必要です（未実装）" },
+    {
+      label: "うち欠品",
+      amount: lackOfStock,
+      hint: "工場から届く商品が足りません。工場と、そこまでの道路を確かめましょう",
+    },
   ];
 }
 

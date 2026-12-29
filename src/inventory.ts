@@ -1,9 +1,17 @@
 import { roadAccess, type CommuteFlow, type CommuteSite } from "./commute";
-import { INVENTORY_MODEL, JOB_CAPACITY, POPULATION_TABLE, TileType } from "./constants";
+import {
+  DELIVERY_MODEL,
+  INVENTORY_MODEL,
+  JOB_CAPACITY,
+  POPULATION_TABLE,
+  TileType,
+} from "./constants";
 
 export type BusinessKind = "factory" | "shop";
 /** 1マスの工場か商店。番号は再利用しない。 */
 export type Business = { id: number; x: number; z: number; kind: BusinessKind; stock: number };
+/** 今月出荷し、翌月に届く商品。工場と店の番号は、なくなった事業所を指すことがある。 */
+export type Shipment = { factory: number; shop: number; amount: number };
 
 /** 都市ごとの台帳。GameEngine が持ち、建設や焼失のたびに書き換える。 */
 export type Inventory = {
@@ -18,17 +26,33 @@ export type Inventory = {
   opened: Map<number, number>;
   /** 前回の月報を締めてから廃止した事業所。stock は廃棄した個数。 */
   closed: Business[];
+  /** 輸送中の商品。工場、店の番号順で、同じ組は1件だけ。 */
+  transit: Shipment[];
 };
 
-/** 1か月の1事業所の動き。月初＋持ち込み＋生産－販売－廃棄＝月末。 */
+/**
+ * 注文を満たせなかった理由。工場までの道がない、選び直しを打ち切った、
+ * 工場の在庫が足りない、工場の運搬力が足りない。
+ */
+export type Shortage = "road" | "late" | "stock" | "power";
+
+/**
+ * 1か月の1事業所の動き。
+ * 工場は、月初＋返送＋生産－出荷－廃棄＝月末。商店は、月初＋持ち込み＋到着－販売－廃棄＝月末。
+ */
 export type BusinessMonth = {
   kind: BusinessKind;
   /** 働き手の到着人数を求人で割った値。0から1。 */
   rate: number;
   /** 稼働率を反映した月の能力。工場はこれより生産が少なければ満庫。 */
   staffed: number;
+  /** 稼働率を反映した工場の運搬力（個数×時間）。 */
+  power: number;
   opening: number;
   broughtIn: number;
+  /** 店に届いた個数と、工場に戻って入った個数。 */
+  arrived: number;
+  returned: number;
   produced: number;
   demand: number;
   sold: number;
@@ -36,19 +60,31 @@ export type BusinessMonth = {
   lackOfShops: number;
   lackOfStaff: number;
   lackOfStock: number;
+  /** 工場が出荷した個数と、個数に空いた道の時間を掛けた合計。後者から台数を求める。 */
+  shipped: number;
+  hauled: number;
+  /** 店の注文と、満たせなかった理由。満たせたら null。 */
+  ordered: number;
+  shortage: Shortage | null;
   discarded: number;
   closing: number;
 };
 
 const COUNTS = [
+  "power",
   "opening",
   "broughtIn",
+  "arrived",
+  "returned",
   "produced",
   "demand",
   "sold",
   "lackOfShops",
   "lackOfStaff",
   "lackOfStock",
+  "shipped",
+  "hauled",
+  "ordered",
   "discarded",
   "closing",
 ] as const satisfies readonly (keyof BusinessMonth)[];
@@ -58,11 +94,26 @@ export type MonthReport = {
   month: number;
   /** その月に廃止した事業所も含む。 */
   rows: Map<number, BusinessMonth>;
-  /** 全市の合計。outside は商圏に店がない住民の需要で、demand に含まない。 */
-  totals: Record<(typeof COUNTS)[number] | "outside", number>;
+  /**
+   * 全市の合計。outside は商圏に店がない住民の需要で、demand に含まない。
+   * carried と inTransit は月初と月末の輸送中、lost は工場に戻せずに捨てた個数で、discarded に含まない。
+   */
+  totals: Record<(typeof COUNTS)[number] | "outside" | "carried" | "lost" | "inTransit", number>;
 };
 
-const VERSION = 1;
+/** 前月の出荷を片付けた結果。生産と販売の計算の前に、台帳へ反映してある。 */
+export type Received = {
+  /** 到着と返送を入れる前の、事業所ごとの在庫。 */
+  opening: ReadonlyMap<number, number>;
+  /** 月初の輸送中の個数。 */
+  carried: number;
+  arrived: ReadonlyMap<number, number>;
+  returned: ReadonlyMap<number, number>;
+  lost: number;
+};
+
+/** 版1には輸送中の一覧がない。 */
+const VERSION = 2;
 /**
  * 読み込める次の番号の上限。遊んで届く数ではないため、超えた台帳は壊れたデータと同じに扱う。
  * 遊んでいる間に超えたときも、次の読込で在庫を止め、番号が安全な整数を超える前に発番を終える。
@@ -86,7 +137,15 @@ export function businessSpec(
 }
 
 function emptyInventory(n: number): Inventory {
-  return { n, nextId: 1, businesses: new Map(), at: new Map(), opened: new Map(), closed: [] };
+  return {
+    n,
+    nextId: 1,
+    businesses: new Map(),
+    at: new Map(),
+    opened: new Map(),
+    closed: [],
+    transit: [],
+  };
 }
 
 /** 新しい番号で登録する。工場は空、商店は保管上限まで持ち込んで始める。 */
@@ -136,8 +195,9 @@ export type MonthSite = Pick<CommuteSite, "map" | "allowed"> & {
 /**
  * 1か月の生産と販売を在庫に反映する。月末の災害と降格を待って、closeMonth で締める。
  * 個数はすべて整数で、割り算は最後に一度だけ切り捨てる。
+ * 配送を行う月は、先に台帳へ入れた到着と返送を received で受け取る。
  */
-export function runMonth(inventory: Inventory, site: MonthSite): MonthReport {
+export function runMonth(inventory: Inventory, site: MonthSite, received?: Received): MonthReport {
   const { map, flows, month } = site;
   const { businesses, opened, n } = inventory;
   const { roads, roadAt, links, access } = roadAccess(site);
@@ -174,13 +234,17 @@ export function runMonth(inventory: Inventory, site: MonthSite): MonthReport {
     const total = road < 0 ? 0 : positions[road];
     const present = total ? Math.min(arrivals[road], total) : 0;
     const broughtIn = opened.get(id) ?? 0;
-    const row = blankRow(kind, stock - broughtIn, broughtIn);
+    const row = blankRow(kind, (received?.opening.get(id) ?? stock) - broughtIn, broughtIn);
+    row.arrived = received?.arrived.get(id) ?? 0;
+    row.returned = received?.returned.get(id) ?? 0;
     rows.set(id, row);
     // 台帳と地図がずれた事業所は動かさず、在庫も変えない。保存したデータは読込時の検査で見つかる。
     if (spec?.kind !== kind || !total) continue;
     row.rate = present / total;
     row.staffed = Math.floor((spec.monthly * present) / total);
     if (kind === "factory") {
+      const jobs = JOB_CAPACITY[map[z][x]];
+      row.power = Math.floor((jobs * DELIVERY_MODEL.powerPerJob * present) / total);
       row.produced = Math.min(row.staffed, Math.max(0, spec.storage - stock));
       business.stock += row.produced;
       continue;
@@ -249,18 +313,25 @@ export function runMonth(inventory: Inventory, site: MonthSite): MonthReport {
     row.lackOfStock = served - row.sold;
     business.stock -= row.sold;
   });
-  return { month, rows, totals: { ...zeros(), outside } };
+  const { carried = 0, lost = 0 } = received ?? {};
+  return { month, rows, totals: { ...zeros(), outside, carried, lost, inTransit: 0 } };
 }
 
 const zeros = () => ({
+  power: 0,
   opening: 0,
   broughtIn: 0,
+  arrived: 0,
+  returned: 0,
   produced: 0,
   demand: 0,
   sold: 0,
   lackOfShops: 0,
   lackOfStaff: 0,
   lackOfStock: 0,
+  shipped: 0,
+  hauled: 0,
+  ordered: 0,
   discarded: 0,
   closing: 0,
 });
@@ -268,17 +339,21 @@ const blankRow = (kind: BusinessKind, opening: number, broughtIn: number): Busin
   kind,
   rate: 0,
   staffed: 0,
+  shortage: null,
   ...zeros(),
   opening,
   broughtIn,
 });
 
-/** 計算の前後に廃止した分の廃棄と、月末の在庫を入れて月報を締める。 */
+/**
+ * 計算の前後に廃止した分の廃棄と、月末の在庫と輸送中を入れて月報を締める。
+ * 月末に焼失した工場がその月に出荷した商品は、廃棄ではなく輸送中に残る。
+ */
 export function closeMonth(
   inventory: Inventory,
   { month, rows: running, totals }: MonthReport,
 ): MonthReport {
-  const { businesses, opened, closed } = inventory;
+  const { businesses, opened, closed, transit } = inventory;
   const rows: MonthReport["rows"] = new Map();
   for (const { id, kind, stock } of closed) {
     const broughtIn = opened.get(id) ?? 0;
@@ -294,6 +369,7 @@ export function closeMonth(
     rows.set(id, row);
   }
   for (const row of rows.values()) for (const key of COUNTS) totals[key] += row[key];
+  totals.inTransit = transit.reduce((sum, { amount }) => sum + amount, 0);
   opened.clear();
   closed.length = 0;
   return { month, rows, totals };
@@ -302,8 +378,9 @@ export function closeMonth(
 /**
  * 項目名を繰り返さず、番号、マス番号（z * n + x）、在庫の順に並べる。
  * 月報を締める前に開業した店と工場はまだ売買していないため、番号だけ残せば在庫が持ち込み数になる。
+ * 輸送中の商品は、工場の番号、店の番号、個数の順。経路と道路の負荷は、地図から求め直す。
  */
-export function writeInventory({ nextId, businesses, n, opened, closed }: Inventory) {
+export function writeInventory({ nextId, businesses, n, opened, closed, transit }: Inventory) {
   const pack = (list: Iterable<Business>, wanted: BusinessKind) => {
     const packed: number[] = [];
     for (const { id, x, z, kind, stock } of list)
@@ -318,6 +395,7 @@ export function writeInventory({ nextId, businesses, n, opened, closed }: Invent
     opened: [...opened.keys()],
     closedFactories: pack(closed, "factory"),
     closedShops: pack(closed, "shop"),
+    transit: transit.flatMap(({ factory, shop, amount }) => [factory, shop, amount]),
   };
 }
 
@@ -325,7 +403,8 @@ export function writeInventory({ nextId, businesses, n, opened, closed }: Invent
 export function readInventory(raw: unknown, map: readonly (readonly number[])[]): Inventory | null {
   if (typeof raw !== "object" || raw === null) return null;
   const { version, nextId, opened, ...lists } = raw as Record<string, unknown>;
-  if (version !== VERSION || !isCount(nextId) || nextId > MAX_NEXT_ID) return null;
+  if ((version !== 1 && version !== VERSION) || !isCount(nextId) || nextId > MAX_NEXT_ID)
+    return null;
   const n = map.length;
   const found: Business[] = [];
   const closed: Business[] = [];
@@ -358,6 +437,9 @@ export function readInventory(raw: unknown, map: readonly (readonly number[])[])
     if (stock === undefined || broughtIn.has(id)) return null;
     broughtIn.set(id, stock);
   }
+  const kinds = new Map([...found, ...closed].map(({ id, kind }) => [id, kind]));
+  const transit = version === 1 ? [] : readTransit(lists.transit, nextId, kinds);
+  if (!transit) return null;
   for (const list of [found, closed]) list.sort((a, b) => a.id - b.id);
   return {
     ...emptyInventory(n),
@@ -366,7 +448,32 @@ export function readInventory(raw: unknown, map: readonly (readonly number[])[])
     at,
     opened: broughtIn,
     closed,
+    transit,
   };
+}
+
+/** 輸送中の一覧。kinds にない番号は、以前になくなった事業所を指す正しいデータとして残す。 */
+function readTransit(
+  list: unknown,
+  nextId: number,
+  kinds: ReadonlyMap<number, BusinessKind>,
+): Shipment[] | null {
+  if (!Array.isArray(list) || list.length % 3) return null;
+  const transit: Shipment[] = [];
+  for (let i = 0; i < list.length; i += 3) {
+    const [factory, shop, amount]: unknown[] = list.slice(i, i + 3);
+    if (!isCount(factory) || !isCount(shop) || !isCount(amount)) return null;
+    if (!factory || !shop || !amount || factory === shop) return null;
+    if (factory >= nextId || shop >= nextId) return null;
+    if ((kinds.get(factory) ?? "factory") !== "factory") return null;
+    if ((kinds.get(shop) ?? "shop") !== "shop") return null;
+    transit.push({ factory, shop, amount });
+  }
+  transit.sort((a, b) => a.factory - b.factory || a.shop - b.shop);
+  const twice = transit.some(
+    ({ factory, shop }, i) => transit[i - 1]?.factory === factory && transit[i - 1].shop === shop,
+  );
+  return twice ? null : transit;
 }
 
 const isCount = (value: unknown): value is number =>

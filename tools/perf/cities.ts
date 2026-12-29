@@ -302,7 +302,8 @@ export function crowdedLine(rail: Rail, commuteOf: (rail: Rail) => Commute) {
 
 /**
  * 永続化する内容と、そこから求め直す通勤の結果。都市が同じかを比べる。
- * 在庫は街に影響しないため除き、在庫を入れる前の照合値と比べられるようにする。
+ * 在庫と輸送中の一覧は除き、在庫を入れる前の照合値と比べられるようにする。
+ * トラックが道路を混ませる影響は、通勤の結果と街の成長に表れる。
  */
 export function outcome(city: City): string {
   const { states, factors, levels, lineRiders, railSections, ...rest } = city.commute();

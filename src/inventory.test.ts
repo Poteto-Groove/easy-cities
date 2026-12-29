@@ -72,17 +72,26 @@ function build(city: City, mode: "commercial" | "industrial" | "demolish", x: nu
 /** 需要の内訳と、在庫の増減の釣り合い。住民は計算した時点の人数。 */
 function checkBooks(report: MonthReport, people: number) {
   for (const row of report.rows.values()) {
-    for (const value of [row.opening, row.produced, row.sold, row.discarded, row.closing])
+    const { opening, broughtIn, produced, sold, discarded, closing } = row;
+    const { arrived, returned, shipped } = row;
+    for (const value of [opening, produced, sold, discarded, closing, arrived, returned, shipped])
       expect(Number.isSafeInteger(value) && value >= 0).toBe(true);
     expect(row.sold + row.lackOfShops + row.lackOfStaff + row.lackOfStock).toBe(row.demand);
-    expect(row.opening + row.broughtIn + row.produced - row.sold - row.discarded).toBe(row.closing);
+    if (row.kind === "factory") {
+      expect(opening + returned + produced - shipped - discarded).toBe(closing);
+      expect([broughtIn, arrived, sold]).toEqual([0, 0, 0]);
+    } else {
+      expect(opening + broughtIn + arrived - sold - discarded).toBe(closing);
+      expect([produced, returned, shipped]).toEqual([0, 0, 0]);
+    }
   }
   const { totals } = report;
   expect(totals.demand + totals.outside).toBe(people);
   const { sold, lackOfShops, lackOfStaff, lackOfStock, outside } = totals;
   expect(sold + lackOfShops + lackOfStaff + lackOfStock + outside).toBe(people);
-  expect(totals.opening + totals.broughtIn + totals.produced - totals.sold - totals.discarded).toBe(
-    totals.closing,
+  const { opening, carried, broughtIn, produced, discarded, lost, closing, inTransit } = totals;
+  expect(opening + carried + broughtIn + produced - sold - discarded - lost).toBe(
+    closing + inTransit,
   );
 }
 
@@ -500,7 +509,9 @@ describe("都市への反映", () => {
       if (!row) throw new Error(`焼失した月の記録がありません ${business}`);
       expect(row.opening).toBe(before.rows.get(business)?.closing);
       expect(row.discarded).toBeGreaterThan(0);
-      expect(row.discarded).toBe(row.opening + row.produced - row.sold);
+      expect(row.discarded).toBe(
+        row.opening + row.arrived + row.returned + row.produced - row.shipped - row.sold,
+      );
       expect(row.closing).toBe(0);
     }
     expect(burnt.rows.get(2)?.produced).toBeGreaterThan(0);
@@ -595,7 +606,7 @@ describe("都市への反映", () => {
     same();
   });
 
-  test("在庫を計算しても、乱数の使い方と街の結果が変わらない", () => {
+  test("トラックの負荷を渡さなければ、在庫と配送を計算しても、乱数の使い方と街の結果が変わらない", () => {
     const store = stubStorage();
     vi.spyOn(Math, "random").mockImplementation(mulberry32(3));
     new City(true, "small").save();
@@ -604,6 +615,9 @@ describe("都市への反映", () => {
       store.write({ ...saved, inventory });
       const city = City.load();
       if (!city) throw new Error("読み込めません");
+      const { engine } = city;
+      city.commute = (rail = engine.rail) =>
+        planCommute({ map: engine.state.map, allowed: engine.canDevelop, rail });
       const random = vi.spyOn(Math, "random").mockImplementation(mulberry32(11));
       random.mockClear();
       for (let i = 0; i < 24; i++) city.tick();
@@ -613,6 +627,7 @@ describe("都市への反映", () => {
       return { used, rest, commute: city.commute(), locked: city.inventoryLocked, kept };
     };
     const active = run(saved.inventory);
+    expect(active.kept.transit.length).toBeGreaterThan(0);
     const stopped = run({ version: 99 });
     expect([active.locked, stopped.locked]).toEqual([false, true]);
     expect(active.used).toBeGreaterThan(0);
@@ -777,7 +792,7 @@ describe("保存と移行", () => {
     const store = stubStorage();
     const city = new City(true, "small");
     city.save();
-    const foreign = { version: 2, items: { 未知: [1, null, "x"] } };
+    const foreign = { version: 3, items: { 未知: [1, null, "x"] } };
     store.write({ ...store.read(), inventory: foreign });
     const loaded = reload();
     expect(loaded.inventoryLocked).toBe(true);
@@ -801,13 +816,14 @@ describe("保存と移行", () => {
     const good = saved.inventory;
     const [shop, factory] = [id(12, 19), id(14, 19)];
     expect(good).toEqual({
-      version: 1,
+      version: 2,
       nextId: 3,
       factories: [2, factory, 0],
       shops: [1, shop, 100],
       opened: [1, 2],
       closedFactories: [],
       closedShops: [],
+      transit: [],
     });
     const broken: [string, unknown][] = [
       ["null", null],
@@ -839,6 +855,32 @@ describe("保存と移行", () => {
       ["廃止の記録がない", { ...good, closedShops: undefined }],
       ["廃止した番号が営業中", { ...good, closedShops: [1, shop, 100] }],
       ["廃止した在庫が負", { ...good, nextId: 4, closedShops: [3, shop, -1] }],
+      ["輸送中の一覧がない", { ...good, transit: undefined }],
+      ["輸送中の項目が足りない", { ...good, transit: [2, 1] }],
+      ["輸送中の工場の番号が0", { ...good, transit: [0, 1, 5] }],
+      ["輸送中の店の番号が0", { ...good, transit: [2, 0, 5] }],
+      ["輸送中の番号が負", { ...good, transit: [2, -1, 5] }],
+      ["輸送中の番号が小数", { ...good, transit: [2, 0.5, 5] }],
+      ["輸送中の番号が次の番号以上", { ...good, transit: [2, 3, 5] }],
+      ["輸送中の工場の番号が次の番号以上", { ...good, transit: [3, 1, 5] }],
+      ["輸送中の番号が同じ", { ...good, nextId: 9, transit: [8, 8, 5] }],
+      ["輸送中の個数が0", { ...good, transit: [2, 1, 0] }],
+      ["輸送中の個数が負", { ...good, transit: [2, 1, -5] }],
+      ["輸送中の個数が小数", { ...good, transit: [2, 1, 0.5] }],
+      ["輸送中の個数が大きすぎる", { ...good, transit: [2, 1, 2 ** 53] }],
+      ["輸送中の個数が文字列", { ...good, transit: [2, 1, "5"] }],
+      ["輸送中の組の重複", { ...good, nextId: 9, transit: [2, 1, 5, 2, 8, 5, 2, 1, 5] }],
+      ["輸送中の工場と店が逆", { ...good, transit: [1, 2, 5] }],
+      ["輸送中の工場が営業中の店", { ...good, nextId: 9, transit: [1, 8, 5] }],
+      ["輸送中の店が営業中の工場", { ...good, nextId: 9, transit: [8, 2, 5] }],
+      [
+        "輸送中の工場が、廃止した店",
+        { ...good, nextId: 9, closedShops: [3, 0, 5], transit: [3, 1, 5] },
+      ],
+      [
+        "輸送中の店が、廃止した工場",
+        { ...good, nextId: 9, closedFactories: [3, 0, 5], transit: [2, 3, 5] },
+      ],
     ];
     for (const [name, inventory] of broken) {
       store.write({ ...saved, inventory });
@@ -862,6 +904,51 @@ describe("保存と移行", () => {
     twice.inventory.shops[4] = shop;
     store.write(twice);
     expect(reload().inventoryLocked).toBe(true);
+  });
+
+  test("版1は輸送中なしとして読み、在庫を変えない", () => {
+    const store = stubStorage();
+    const city = village();
+    build(city, "commercial", 12, 19);
+    build(city, "industrial", 14, 19);
+    city.save();
+    const saved = store.read();
+    const { transit: _, ...old } = saved.inventory;
+    store.write({
+      ...saved,
+      inventory: { ...old, version: 1, factories: [2, id(14, 19), 70], shops: [1, id(12, 19), 33] },
+    });
+    const loaded = reload();
+    expect([stockAt(ledger(loaded), 12, 19), stockAt(ledger(loaded), 14, 19)]).toEqual([33, 70]);
+    expect(ledger(loaded).transit).toEqual([]);
+    loaded.save();
+    expect(store.read().inventory).toMatchObject({ version: 2, transit: [] });
+  });
+
+  test("輸送中の一覧は、なくなった事業所の番号も残し、工場、店の番号順に読む", () => {
+    const store = stubStorage();
+    const city = village();
+    build(city, "commercial", 12, 19);
+    build(city, "industrial", 14, 19);
+    build(city, "commercial", 16, 19);
+    build(city, "demolish", 16, 19);
+    city.save();
+    const saved = store.read();
+    // 3は廃止を記録中の店。4と5は、以前になくなった事業所。
+    saved.inventory.nextId = 6;
+    saved.inventory.transit = [4, 5, 9, 2, 3, 8, 4, 1, 7, 2, 1, 6];
+    store.write(saved);
+    const loaded = reload();
+    expect(ledger(loaded).transit).toEqual([
+      { factory: 2, shop: 1, amount: 6 },
+      { factory: 2, shop: 3, amount: 8 },
+      { factory: 4, shop: 1, amount: 7 },
+      { factory: 4, shop: 5, amount: 9 },
+    ]);
+    loaded.save();
+    expect(store.read().inventory.transit).toEqual([2, 1, 6, 2, 3, 8, 4, 1, 7, 4, 5, 9]);
+    const { carried, arrived, returned, lost } = reportedAfterTick(loaded).totals;
+    expect([carried, arrived, returned, lost]).toEqual([30, 13, 8, 9]);
   });
 
   test("256マスを事業所で埋めても、ブラウザの保存上限の半分に収まる", () => {
