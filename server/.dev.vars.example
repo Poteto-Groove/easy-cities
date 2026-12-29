@@ -1,0 +1,14 @@
+# .dev.vars に写して値を入れる。.dev.vars はコミットしない。
+# 署名の鍵は、32バイト以上の乱数（例: openssl rand -base64 32）
+SIGNING_KEY=
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+DISCORD_CLIENT_ID=
+DISCORD_CLIENT_SECRET=
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
+# 容量と回数の警告を送る、Discord のウェブフック
+ALERT_WEBHOOK_URL=
+# 今日の行数と要求数を読む、Cloudflare のアカウント ID と API トークン（Account Analytics の読み取りだけ）
+ANALYTICS_ACCOUNT_ID=
+ANALYTICS_TOKEN=

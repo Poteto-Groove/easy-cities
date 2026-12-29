@@ -1,7 +1,8 @@
 import { defineConfig } from "vite-plus";
 
 export default defineConfig({
-  lint: { options: { typeAware: true, typeCheck: true } },
+  lint: { ignorePatterns: ["server/**"], options: { typeAware: true, typeCheck: true } },
+  test: { exclude: ["**/node_modules/**", "**/.git/**", "server/**"] },
   base: "/",
   plugins: [
     {

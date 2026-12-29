@@ -1,0 +1,23 @@
+{
+  "name": "easy-cities-server",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Easy Cities 3D のログインとクラウドセーブの API",
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"src/*.test.ts\"",
+    "test:d1": "node --test \"src/*.test.ts\"",
+    "typecheck": "wrangler types --include-runtime=false --check && tsc --noEmit",
+    "types": "wrangler types --include-runtime=false",
+    "build": "wrangler deploy --dry-run --outdir dist"
+  },
+  "dependencies": {
+    "hono": "5.0.6"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261225.1",
+    "@types/node": "22.20.8",
+    "wrangler": "4.177.0"
+  }
+}
