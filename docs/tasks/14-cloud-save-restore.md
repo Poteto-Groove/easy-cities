@@ -19,7 +19,7 @@
 npx wrangler deploy --env dev --var API_STOPPED:1
 ```
 
-ゲームは動き続け、街は端末に保存される。`/api/me` が `503` と `{"error":"stopped"}` を返すことを確かめ、送信中の要求が終わるまで2分待つ。控えるときも、道具が1分あけて2回読み、変わっていれば断る。復元が終わるまで、ほかの人も配信しない。普通に配信すると、API が再開する。
+ゲームは動き続け、街は端末に保存される。`/api/me` が `503` と `{"error":"stopped"}` を返すことを確かめ、送信中の要求が終わるまで2分待つ。控えるときも、道具が1分あけて2回読み、変わっていれば断る。ゲームからの要求は最長60秒で打ち切られ、データベースの1回の処理は30秒までなので、合わせて3分待てば、止める前の書き込みは残らない。復元が終わるまで、ほかの人も配信しない。普通に配信すると、API が再開する。
 
 ## 2. 今の状態を控える
 
@@ -29,6 +29,7 @@ npx wrangler d1 time-travel info easy-cities-dev --env dev
 npm run recover -- backup --env dev --database easy-cities-dev --file $backup
 ```
 
+- 最後に出る「控えの番号」を書き留める。4で使い、前の復元の控えとの取り違えを防ぐ。
 - 控えは、同じデータベースに、24時間以内だけ使える。
 - 1つ目の印（ブックマーク）を書き留める。復元をやめて、元の状態に戻すときに使う。
 - アカウント、ログイン先、記録の件数が出れば、控えられている。
@@ -48,7 +49,7 @@ npx wrangler d1 time-travel restore easy-cities-dev --env dev --timestamp "2027-
 ## 4. 人と記録を、控えた内容にする
 
 ```nu
-npm run recover -- restore --env dev --database easy-cities-dev --file $backup
+npm run recover -- restore --env dev --database easy-cities-dev --file $backup --work 控えの番号
 ```
 
 記録だけを控えたときは、`restore` を `rebuild` に替える。通信で失敗したら、同じ命令をもう一度実行できる。

@@ -1,7 +1,7 @@
 /**
  * データベースの復元（仕様 docs/tasks/14-cloud-save.md の6章）。必ず docs/tasks/14-cloud-save-restore.md の順に使う。
  *
- *   npm run recover -- <backup | backup-journal | restore | rebuild> --env <dev | production> --database <名前> --file <パス> [--local]
+ *   npm run recover -- <backup | backup-journal | restore | rebuild> --env <dev | production> --database <名前> --file <パス> [--work <控えの番号>] [--local]
  *
  * 控えには利用者 ID が入る。リポジトリの外に置き、復元が済んだら消す。
  */
@@ -12,12 +12,12 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { getPlatformProxy, unstable_readConfig } from "wrangler";
 import { Store } from "../src/store.ts";
-import { type BackupFile, isInside, parseBackup, type Target } from "./backup-file.ts";
+import { type BackupFile, isInside, parseBackup, strayRecord, type Target } from "./backup-file.ts";
 
 const COMMANDS = ["backup", "backup-journal", "restore", "rebuild"] as const;
 const ENVS = ["dev", "production"] as const;
 const USAGE =
-  "使い方: npm run recover -- <backup | backup-journal | restore | rebuild> --env <dev | production> --database <名前> --file <パス> [--local]";
+  "使い方: npm run recover -- <backup | backup-journal | restore | rebuild> --env <dev | production> --database <名前> --file <パス> [--work <控えの番号>] [--local]";
 
 const server = fileURLToPath(new URL("..", import.meta.url));
 
@@ -28,17 +28,18 @@ function options() {
       env: { type: "string" },
       database: { type: "string" },
       file: { type: "string" },
+      work: { type: "string", default: "" },
       local: { type: "boolean", default: false },
     },
   });
   const command = COMMANDS.find((name) => name === positionals[0]);
   const env = ENVS.find((name) => name === values.env);
-  const { database, file, local } = values;
+  const { database, file, local, work } = values;
   if (!command || positionals.length !== 1 || !env || !database || !file) throw new Error(USAGE);
   const path = resolve(realpathSync(dirname(resolve(file))), basename(file));
   if (isInside(realpathSync(resolve(server, "..")), path))
     throw new Error("控えには利用者 ID が入ります。リポジトリの外を指定してください。");
-  return { command, env, database, path, local };
+  return { command, env, database, path, local, work };
 }
 
 /** 設定から対象のデータベースを選び、名前を照合する。 */
@@ -98,24 +99,25 @@ async function backup(store: Store, target: Target, path: string, journalOnly: b
     if (JSON.stringify(await read(store, journalOnly)) !== JSON.stringify(contents))
       throw new Error("控えている間に内容が変わりました。API が止まっているかを確かめてください。");
   }
-  const file: BackupFile = { target, takenAt: new Date().toISOString(), ...contents };
+  const work = crypto.randomUUID().slice(0, 8);
+  const file: BackupFile = { target, work, takenAt: new Date().toISOString(), ...contents };
   // 前の控えを上書きしない。
   writeFileSync(path, JSON.stringify(file), { flag: "wx", mode: 0o600 });
-  parseBackup(readFileSync(path, "utf8"), target, Date.now());
+  parseBackup(readFileSync(path, "utf8"), target, work, Date.now());
   const { people, journal } = contents;
   console.log(
     `控えました: アカウント ${people?.accounts.length ?? "なし"}、ログイン先 ${people?.identities.length ?? "なし"}、記録 ${journal.length}`,
   );
+  console.log(`控えの番号: ${work}（復元した後の命令に --work ${work} を付ける）`);
 }
 
 async function recover(db: D1Database, store: Store, saved: BackupFile, whole: boolean) {
   const { journal, people } = saved;
-  const lastOf = (rows: { seq: number }[]) => rows.at(-1)?.seq ?? 0;
-  const last = lastOf(await store.journal());
-  // 控えより新しい記録があるのは、復元していないか、控えが古いとき。
-  if (last > lastOf(journal))
+  const restored = await store.journal();
+  const last = restored.at(-1)?.seq ?? 0;
+  if (strayRecord(restored, saved))
     throw new Error(
-      "データベースに、控えより新しい記録があります。控えと復元した時点を確かめてください。",
+      "データベースに、控えにない記録があります。控えと復元した時点を確かめてください。",
     );
   const newTag = () => crypto.randomUUID();
   if (!whole) console.log(`やり直す記録: ${journal.filter(({ seq }) => seq > last).length} 件`);
@@ -139,12 +141,12 @@ async function recover(db: D1Database, store: Store, saved: BackupFile, whole: b
 }
 
 async function main(): Promise<void> {
-  const { command, env, database, path, local } = options();
+  const { command, env, database, path, local, work } = options();
   const found = find(env, database, local);
   const { target } = found;
   const writes = command === "restore" || command === "rebuild";
   // つなぐ前に、控えを使えることを確かめる。
-  const saved = writes ? parseBackup(readFileSync(path, "utf8"), target, Date.now()) : null;
+  const saved = writes ? parseBackup(readFileSync(path, "utf8"), target, work, Date.now()) : null;
   if (command === "restore" && !saved?.people)
     throw new Error("この控えには記録しかありません。rebuild を使ってください。");
   console.log(`対象: ${database}（${local ? "手元" : "Cloudflare"}）`);
