@@ -261,9 +261,12 @@ export class Store {
     ]);
   }
 
-  /** 今の端末も含めて、すべての端末からログアウトする。 */
-  async logoutAll(accountId: string): Promise<void> {
-    await this.#sql("DELETE FROM sessions WHERE account_id = ?1", accountId).all();
+  /** 今の端末も含めて、すべての端末からログアウトする。要求の途中で失効したセッションからは、何も消さない。 */
+  async logoutAll(session: Session): Promise<void> {
+    await this.#sql(
+      "DELETE FROM sessions WHERE account_id = (SELECT account_id FROM sessions WHERE token_hash = ?1)",
+      session.hash,
+    ).all();
   }
 
   // ---- 登録、追加、解除、退会 ----

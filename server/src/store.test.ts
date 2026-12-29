@@ -38,6 +38,17 @@ test("本人確認から10分ちょうどまでは追加、解除、退会がで
   );
 });
 
+test("失効したセッションからは、すべての端末をログアウトさせられない", async () => {
+  const { world, session } = await signedIn();
+  const other = world.browser();
+  await other.visit("google", "1001");
+  await world.store.logout(session.hash, null);
+  const left = await world.count("sessions");
+  assert.ok(left > 0);
+  await world.store.logoutAll(session);
+  assert.equal(await world.count("sessions"), left);
+});
+
 test("登録は、確認待ちを始めたときと同じセッションの場合だけ通る", async () => {
   const { world, session } = await signedIn();
   const { store } = world;

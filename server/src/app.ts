@@ -402,7 +402,7 @@ app.get("/me", signedIn, async (c) => {
 });
 
 app.delete("/sessions", signedIn, sameAccount, async (c) => {
-  await c.env.store.logoutAll(c.get("session").accountId);
+  await c.env.store.logoutAll(c.get("session"));
   deleteCookie(c, "session", COOKIE);
   deleteCookie(c, "pending", COOKIE);
   return c.body(null, 204);
