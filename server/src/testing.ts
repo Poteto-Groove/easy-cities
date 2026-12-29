@@ -2,6 +2,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { after, test as nodeTest } from "node:test";
+import { fileURLToPath } from "node:url";
 import app, { type Deps } from "./app.ts";
 import {
   type Database,
@@ -92,7 +93,7 @@ const local = process.env.npm_lifecycle_event === "test:d1" ? await localD1() : 
 async function localD1() {
   const { getPlatformProxy } = await import("wrangler");
   const proxy = await getPlatformProxy<{ DB: D1Database }>({
-    configPath: new URL("../wrangler.jsonc", import.meta.url).pathname,
+    configPath: fileURLToPath(new URL("../wrangler.jsonc", import.meta.url)),
     persist: false,
     remoteBindings: false,
   });
