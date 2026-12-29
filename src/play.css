@@ -778,4 +778,9 @@ hr {
   #stock {
     width: min(256px, 70vw);
   }
+  /* マップ表示の凡例と重ねない。下端は日付の欄の上まで。 */
+  #mapkey:not([hidden]) ~ :is(#rail, #stock) {
+    top: 248px;
+    max-height: max(120px, min(42vh, calc(100vh - 414px)));
+  }
 }
