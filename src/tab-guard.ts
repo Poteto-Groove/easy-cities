@@ -12,7 +12,7 @@ const RETRY = 3000;
  */
 export type Away = "busy" | "refused" | "slow" | "failed";
 export type TabHooks = {
-  /** 別のタブに譲る前に街を保存する。保存できなければ false を返し、譲らない。 */
+  /** 別のタブに譲るか、閉じる前に街を保存する。保存できなければ false を返し、譲らない。 */
   handOver: () => boolean;
   onOwn: () => void;
   onAway: (reason: Away) => void;
@@ -31,8 +31,11 @@ export type TabGuard = {
   start: () => void;
   /** 別のタブに譲ってもらう。奪わず、手放されるまで待つ。 */
   take: () => void;
-  /** 閉じるときに手放す。 */
-  leave: () => void;
+  /**
+   * 閉じるときに保存して手放す。待っていれば、待つのをやめる。
+   * 保存できなければ手放さず、false を返す。「戻る」で開き直したときに、その街から続けるため。
+   */
+  leave: () => boolean;
 };
 
 function browser(): TabEnvironment | null {
@@ -46,7 +49,8 @@ function browser(): TabEnvironment | null {
 
 /** 必要な機能がないブラウザでは、タブを区別せず、いつでも保存できるものとする。 */
 export function guardTab(hooks: TabHooks, env = browser()): TabGuard {
-  if (!env) return { holds: () => true, start: hooks.onOwn, take: hooks.onOwn, leave: () => {} };
+  if (!env)
+    return { holds: () => true, start: hooks.onOwn, take: hooks.onOwn, leave: hooks.handOver };
   const { locks, channel } = env;
   let release: (() => void) | null = null;
   let waiting: { abort: AbortController; timer: ReturnType<typeof setInterval> } | null = null;
@@ -57,7 +61,7 @@ export function guardTab(hooks: TabHooks, env = browser()): TabGuard {
     waiting.abort.abort();
     waiting = null;
   };
-  const leave = () => {
+  const drop = () => {
     stopWaiting();
     release?.();
     release = null;
@@ -93,7 +97,7 @@ export function guardTab(hooks: TabHooks, env = browser()): TabGuard {
     const { pending = [] } = await locks.query();
     if (!release || !pending.some(({ name }) => name === NAME)) return;
     if (!hooks.handOver()) return channel.postMessage("refuse");
-    leave();
+    drop();
     hooks.onAway("busy");
   };
 
@@ -123,6 +127,10 @@ export function guardTab(hooks: TabHooks, env = browser()): TabGuard {
       request({ signal: abort.signal });
       channel.postMessage("ask");
     },
-    leave,
+    leave() {
+      if (release && !hooks.handOver()) return false;
+      drop();
+      return true;
+    },
   };
 }

@@ -788,10 +788,7 @@ awayDialog.onclose = () => {
   if (!playing) awayDialog.showModal();
 };
 window.addEventListener("pagehide", () => {
-  // 保存できなければ手放さない。「戻る」で開き直したときに、この街から続けられるようにする。
-  if (!city.save()) return;
-  tab.leave();
-  playing = false;
+  if (tab.leave()) playing = false;
 });
 // 「戻る」で開き直したときは、続きができるかを確かめ直す。
 window.addEventListener("pageshow", (e) => {

@@ -192,6 +192,27 @@ describe("保存できるタブ", () => {
     expect(holders(both)).toEqual([false, true]);
   });
 
+  test("閉じるとき、街を保存できなければ手放さず、待っていただけなら待つのをやめる", async () => {
+    let room = false;
+    const both = await browser().tabs(
+      () => room,
+      () => false,
+    );
+    const [a, b] = both;
+    a.channel.frozen = true;
+    b.guard.take();
+    await settle();
+    expect(a.guard.leave()).toBe(false);
+    expect(holders(both)).toEqual([true, false]);
+    expect(b.guard.leave()).toBe(true);
+    room = true;
+    expect(a.guard.leave()).toBe(true);
+    await settle();
+    // 隠れたままの b が、後からロックを取らない。
+    expect(holders(both)).toEqual([false, false]);
+    expect(b.log).toEqual(["busy"]);
+  });
+
   test("ロックの要求に失敗したら知らせ、もう一度頼める", async () => {
     const { tabs, fail } = browser();
     fail(true);
