@@ -43,7 +43,7 @@ export type RailFault = "station" | "stop" | "point" | "route";
 type Planned = { path: RailPoint[] } | { fault: RailFault };
 
 /** 版1には運行規模がなく、すべて標準として読む。 */
-const RAIL_VERSION = 2;
+export const RAIL_VERSION = 2;
 export const NAME_LIMIT = 24;
 export const emptyRail = (): Rail => ({ nextTrack: 1, nextLine: 1, tracks: [], lines: [] });
 export const samePoint = (a: RailPoint, b: RailPoint) => a.x === b.x && a.z === b.z;
@@ -274,22 +274,28 @@ export function trackFault(
   const id = (p: RailPoint) => p.z * n + p.x;
   if (![from, to, ...via, ...path].every((p) => onGrid(n, p))) return "point";
   if (!centers.has(id(from)) || !centers.has(id(to))) return "station";
-  const points = railPoints(path);
-  if (!points || points.length < 2) return "route";
-  if (!samePoint(points[0], from) || !samePoint(points[points.length - 1], to)) return "route";
-  const order = new Map(points.map((p, i) => [id(p), i]));
-  if (order.size < points.length) return "route";
+  const end = path.length - 1;
+  if (end < 1 || !samePoint(path[0], from) || !samePoint(path[end], to)) return "route";
+  // 往復を重ねた長い線路でも止まらないよう、展開せずにたどり、通れない点で打ち切る。
+  const order = new Map([[id(from), 0]]);
+  for (let i = 1; i <= end; i++) {
+    const [a, b] = [path[i - 1], path[i]];
+    const [dx, dz] = [Math.sign(b.x - a.x), Math.sign(b.z - a.z)];
+    if ((dx === 0) === (dz === 0)) return "route";
+    for (let { x, z } = a; x !== b.x || z !== b.z; x += dx, z += dz) {
+      const next = { x: x + dx, z: z + dz };
+      const cell = id(next);
+      const inside = i < end || !samePoint(next, b);
+      if (order.has(cell) || (inside && (centers.has(cell) || taken.has(cell)))) return "route";
+      if (crossesAirport(sites, x, z, next.x, next.z)) return "route";
+      order.set(cell, order.size);
+    }
+  }
   let last = 0;
   for (const p of via) {
     const at = order.get(id(p));
-    if (at === undefined || at <= last || at >= points.length - 1) return "point";
+    if (at === undefined || at <= last || at >= order.size - 1) return "point";
     last = at;
-  }
-  for (let i = 1; i < points.length; i++) {
-    if (i < points.length - 1 && (centers.has(id(points[i])) || taken.has(id(points[i]))))
-      return "route";
-    if (crossesAirport(sites, points[i - 1].x, points[i - 1].z, points[i].x, points[i].z))
-      return "route";
   }
   return null;
 }
@@ -581,6 +587,12 @@ export function readRail(raw: unknown, map: readonly number[][]): RailLoad {
   const taken = new Set<number>();
   const lineIds = new Set<number>();
   const names = new Set<string>();
+  // 使われた点は増えるだけなので、一度通れなかった線路は後でも通れない。何度参照されても調べ直さない。
+  const passes = (track: RailTrack) => {
+    if (!trackFault(sites, track, taken)) return true;
+    byId.delete(track.id);
+    return false;
+  };
   for (const value of rawLines) {
     const stops = isRecord(value) ? readPoints(value.stops) : null;
     const ids = isRecord(value) ? list(value.tracks) : [];
@@ -605,12 +617,7 @@ export function readRail(raw: unknown, map: readonly number[][]): RailLoad {
         track &&
         ((samePoint(track.from, a) && samePoint(track.to, b)) ||
           (samePoint(track.from, b) && samePoint(track.to, a)));
-      if (
-        !track ||
-        !linked ||
-        part?.stops.some((p) => samePoint(p, b)) ||
-        trackFault(sites, track, taken)
-      ) {
+      if (!track || !linked || part?.stops.some((p) => samePoint(p, b)) || !passes(track)) {
         dropped.tracks++;
         part = null;
         return;

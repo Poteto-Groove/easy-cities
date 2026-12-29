@@ -113,7 +113,7 @@ export type Received = {
 };
 
 /** 版1には輸送中の一覧がない。 */
-const VERSION = 2;
+export const INVENTORY_VERSION = 2;
 /**
  * 読み込める次の番号の上限。遊んで届く数ではないため、超えた台帳は壊れたデータと同じに扱う。
  * 遊んでいる間に超えたときも、次の読込で在庫を止め、番号が安全な整数を超える前に発番を終える。
@@ -393,7 +393,7 @@ export function writeInventory({ nextId, businesses, n, opened, closed, transit 
     return packed;
   };
   return {
-    version: VERSION,
+    version: INVENTORY_VERSION,
     nextId,
     factories: pack(businesses.values(), "factory"),
     shops: pack(businesses.values(), "shop"),
@@ -408,7 +408,7 @@ export function writeInventory({ nextId, businesses, n, opened, closed, transit 
 export function readInventory(raw: unknown, map: readonly (readonly number[])[]): Inventory | null {
   if (typeof raw !== "object" || raw === null) return null;
   const { version, nextId, opened, ...lists } = raw as Record<string, unknown>;
-  if ((version !== 1 && version !== VERSION) || !isCount(nextId) || nextId > MAX_NEXT_ID)
+  if ((version !== 1 && version !== INVENTORY_VERSION) || !isCount(nextId) || nextId > MAX_NEXT_ID)
     return null;
   const n = map.length;
   const found: Business[] = [];
