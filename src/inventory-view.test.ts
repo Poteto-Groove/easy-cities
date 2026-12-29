@@ -298,16 +298,15 @@ describe("商店の税収（満額に対して）", () => {
   });
 
   test("道路のない店には、住宅ではなく道路を勧める。道路は月の計算をしたときの有無で決める", () => {
-    const { map, source, step, shop } = example(30);
+    const { map, inventory, source, step, shop } = example(30);
     step(1);
     expect(shop()?.last?.tax?.note).toBe("");
     map[10].fill(T.EMPTY, 8, 24);
     expect(shop()?.last?.tax?.note).toBe("");
     // 道路がなければ、通勤の流れもない。
-    source.report = closeMonth(
-      source.inventory ?? createInventory(map),
-      runMonth(source.inventory ?? createInventory(map), { map, flows: [], month: 2 }),
-    );
+    source.report = closeMonth(inventory, runMonth(inventory, { map, flows: [], month: 2 }));
+    // 道路を通し直しても、次の月までは前月の理由を示す。
+    map[10].fill(T.ROAD, 8, 24);
     expect(shop()?.last?.tax).toEqual({
       percent: 100,
       note: "道路がなく、客が来ないため、店は育ちません。店の近くまで道路を通しましょう",
