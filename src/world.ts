@@ -1,5 +1,5 @@
 import * as T from "three";
-import { building, type Box } from "./models";
+import { buildingAt, type Box } from "./models";
 import { BUILDING_SIZES, isRoad, RAIL_MODEL, TileType } from "./constants";
 import { CommuteState, planCommute, type Commute } from "./commute";
 import type { GameEngine } from "./engine";
@@ -509,7 +509,7 @@ export class World {
         else if (tile && !used.has(id)) {
           const { width: w, height: h } = BUILDING_SIZES[tile] ?? { width: 1, height: 1 };
           for (let i = 0; i < w; i++) for (let j = 0; j < h; j++) used.add(id + j * n + i);
-          building(tile, x + (w - 1) / 2, z + (h - 1) / 2, box, this.tree);
+          buildingAt(s.map, x, z, box, this.tree);
         }
         if (s.fireMap[z][x]) this.firs.add(x, 1.25, z, 0.78, 2, 0.78, "#ff4718");
         if (this.layer === "通勤") {

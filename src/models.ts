@@ -1,4 +1,5 @@
 import { BUILDING_SIZES, isRoad, TileType as T } from "./constants";
+import { factory, grocer, house, LOT_STYLES } from "./lots";
 
 /** Box dimensions are local. Rotate around local Z first, then world Y. */
 export type Box = (
@@ -25,33 +26,102 @@ const roofs = ["#ce6240", "#356c84", "#519484", "#ed8554", "#426587", "#b64c42"]
 const walls = ["#fff2d9", "#ffe2a5", "#faf6eb", "#f7cead"];
 const sign = [red, "#21ae96", yellow, "#5585c5"];
 
-/** Emit one lot into the renderer's shared instance batches. x/z denote its center. */
+/** 敷地の座標だけで決まる番号。都市の乱数を進めず、開き直しても同じ外観と向きになる。 */
+function lotSeed(x: number, z: number): number {
+  const seed = Math.imul(x * 2, 73856093) ^ Math.imul(z * 2, 19349663);
+  return (seed ^ (seed >>> 13)) >>> 0;
+}
+
+/** 正面が +Z、+X、-Z、-X を向く順。番号は、上から見て反時計回りに90度ずつ回した回数。 */
+const SIDES = [
+  [0, 1],
+  [1, 0],
+  [0, -1],
+  [-1, 0],
+] as const;
+
+/**
+ * 1マスの敷地の正面を、近い道路に向ける。隣、次に2マス先を見て、同じ近さなら幹線を選ぶ。
+ * それも同じなら座標で決める。道路がなければ null。
+ */
+export function frontage(map: readonly (readonly number[])[], x: number, z: number): number | null {
+  // 大きな街では月ごとに数万回呼ぶ。配列を作らず、道路のある向きをビットで持つ。
+  for (let reach = 1; reach <= 2; reach++) {
+    let roads = 0,
+      trunks = 0;
+    for (let turns = 0; turns < 4; turns++) {
+      const [dx, dz] = SIDES[turns];
+      const tile = map[z + dz * reach]?.[x + dx * reach];
+      if (tile === undefined || !isRoad(tile)) continue;
+      roads |= 1 << turns;
+      if (tile === T.ROAD) trunks |= 1 << turns;
+    }
+    const sides = trunks || roads;
+    if (!sides) continue;
+    // 座標で決めた向きから順に見て、道路のある最初の向きを選ぶ。
+    let turns = lotSeed(x, z) & 3;
+    while (!(sides & (1 << turns))) turns = (turns + 1) & 3;
+    return turns;
+  }
+  return null;
+}
+
+/**
+ * 地図のマスを左上とする建物を、道路に合わせた向きで出力する。
+ * 描画とクリックの判定で形がずれないよう、地図の建物は必ずここから作る。
+ */
+export function buildingAt(
+  map: readonly (readonly number[])[],
+  x: number,
+  z: number,
+  box: Box,
+  tree: (x: number, z: number, scale: number) => void,
+): void {
+  const type = map[z][x];
+  const { width, height } = BUILDING_SIZES[type] ?? { width: 1, height: 1 };
+  const front = type > 0 ? frontage(map, x, z) : null;
+  building(type, x + (width - 1) / 2, z + (height - 1) / 2, box, tree, front);
+}
+
+/**
+ * Emit one lot into the renderer's shared instance batches. x/z denote its center.
+ * front は frontage の結果。null なら、用途地区の建物の向きを座標で決める。
+ */
 export function building(
   type: number,
   x: number,
   z: number,
   box: Box,
   tree: (x: number, z: number, scale: number) => void,
+  front: number | null = null,
 ): void {
   if (isRoad(type) || type === T.EMPTY) return;
   const { width, height } = BUILDING_SIZES[type] ?? { width: 1, height: 1 };
   // Stable architectural variants, independent of the simulation RNG.
-  let seed = Math.imul(x * 2, 73856093) ^ Math.imul(z * 2, 19349663);
-  seed = (seed ^ (seed >>> 13)) >>> 0;
+  const seed = lotSeed(x, z);
   const variant = seed % 4;
   const accent = sign[variant];
   const wall = walls[(seed >>> 4) % walls.length];
-  const turned = type > 0 && (seed & 8) !== 0;
+  const turns = type > 0 ? (front ?? (seed >>> 3) & 1) : 0;
+  const [sin, cos] = SIDES[turns];
   const b: Box = (u, y, v, w, h, d, color, yaw = 0, roll = 0) => {
-    if (turned) box(x + v, y, z - u, w, h, d, color, yaw + Math.PI / 2, roll);
-    else box(x + u, y, z + v, w, h, d, color, yaw, roll);
+    const [cx, cz] = [x + u * cos + v * sin, z - u * sin + v * cos];
+    // 傾きのない箱は、回す代わりに幅と奥行きを入れ替える。描画データを速く作れる。
+    if (yaw || roll) box(cx, y, cz, w, h, d, color, yaw + (turns * Math.PI) / 2, roll);
+    else if (sin) box(cx, y, cz, d, h, w, color);
+    else box(cx, y, cz, w, h, d, color);
   };
-  const grass = type === T.PARK || (type >= T.RESIDENTIAL_L1 && type <= T.RESIDENTIAL_L2);
+  // 隣り合う敷地が同じ外観に偏らないよう、番号を混ぜ直す。
+  const style = (count: number) => (Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) >>> 8) % count;
+  if (type === T.RESIDENTIAL_L1) return house(b, style(LOT_STYLES.house));
+  if (type === T.COMMERCIAL_L1) return grocer(b, style(LOT_STYLES.grocer));
+  if (type === T.INDUSTRIAL_L1) return factory(b, style(LOT_STYLES.factory));
+  const grass = type === T.PARK || type === T.RESIDENTIAL_L2;
   b(0, 0.018, 0, width - 0.018, 0.036, height - 0.018, grass ? "#97cb72" : concrete);
 
-  if (type === T.RESIDENTIAL_L1 || type === T.RESIDENTIAL_L2) {
+  if (type === T.RESIDENTIAL_L2) {
     const roof = roofs[(seed >>> 2) % roofs.length];
-    const floors = type;
+    const floors = 2;
     const h = 0.235 * floors + 0.055;
     const w = 0.54 + variant * 0.035;
     b(0, h / 2, -0.04, w, h, 0.64, wall);
@@ -70,7 +140,7 @@ export function building(
     }
     b(0, h + 0.175, -0.04, 0.058, 0.069, 0.79, roof);
     b(0, h + 0.073, -0.04, w * 0.35, 0.13, 0.635, wall);
-    if (variant === 0) tree(x - 0.34, z + 0.36, 0.58);
+    if (variant === 0) tree(x - 0.34 * cos + 0.36 * sin, z + 0.34 * sin + 0.36 * cos, 0.58);
     return;
   }
 
@@ -99,11 +169,11 @@ export function building(
     return;
   }
 
-  if (type === T.COMMERCIAL_L1 || type === T.COMMERCIAL_L2) {
-    const h = type === T.COMMERCIAL_L1 ? 0.32 : 0.63;
+  if (type === T.COMMERCIAL_L2) {
+    const h = 0.63;
     b(0, h / 2, -0.07, 0.77, h, 0.63, white);
     b(0, 0.17, -0.07, 0.781, 0.19, 0.642, dark);
-    if (h > 0.4) b(0, 0.48, -0.07, 0.782, 0.14, 0.643, aqua);
+    b(0, 0.48, -0.07, 0.782, 0.14, 0.643, aqua);
     b(0, h + 0.02, -0.07, 0.812, 0.074, 0.695, accent);
     b(0, h + 0.06, -0.07, 0.72, 0.022, 0.605, concrete);
     b(-0.19, h + 0.105, -0.19, 0.18, 0.09, 0.21, slate);
@@ -151,7 +221,7 @@ export function building(
     b(u, h - 0.297, v, 0.139, 0.108, 0.139, red);
     b(u, h + 0.004, v, 0.082, 0.014, 0.082, slate);
   };
-  if ((type >= T.INDUSTRIAL_L1 && type <= T.INDUSTRIAL_L4) || type === T.POWER_PLANT) {
+  if ((type >= T.INDUSTRIAL_L2 && type <= T.INDUSTRIAL_L4) || type === T.POWER_PLANT) {
     const power = type === T.POWER_PLANT;
     const level = power ? 3 : type - T.INDUSTRIAL_L1 + 1;
     const h = 0.21 + 0.077 * level;
@@ -162,7 +232,7 @@ export function building(
       b(i * 0.27, h + 0.054, 0.088, 0.276, 0.04, 0.62, power ? yellow : slate, 0, 0.32);
       b(i * 0.27, h + 0.017, 0.088, 0.223, 0.075, 0.56, aqua);
     }
-    if (level >= 2) stack(-0.26, -0.292, 0.52 + level * 0.143);
+    stack(-0.26, -0.292, 0.52 + level * 0.143);
     if (level >= 3) stack(-0.025, -0.292, 0.43 + level * 0.143);
     b(0.245, h * 0.405, -0.29, 0.232, h * 0.81, 0.203, power ? yellow : "#9eacaf");
     return;
