@@ -133,6 +133,13 @@ async function recover(db: D1Database, store: Store, saved: BackupFile, whole: b
     )
     .all<Record<string, number>>();
   console.log("今の行数:", results[0]);
+  // 行数が同じでも、街だけが思ったより古いことがある。
+  const latest = await db
+    .prepare("SELECT max(saved_at) AS at FROM saves")
+    .first<number | null>("at");
+  console.log(
+    `最新の街の保存時刻: ${latest === null ? "街がありません" : new Date(latest * 1000).toLocaleString("ja-JP", { timeZoneName: "short" })}`,
+  );
   if (orphans)
     throw new Error(
       `ログイン先のないアカウントが ${orphans} 件あります。API を再開しないでください。`,
