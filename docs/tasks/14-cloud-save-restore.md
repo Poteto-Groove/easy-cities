@@ -34,7 +34,7 @@ npm run recover -- backup --env dev --database easy-cities-dev --file $backup
 - 1つ目の印（ブックマーク）を書き留める。復元をやめて、元の状態に戻すときに使う。
 - アカウント、ログイン先、記録の件数が出れば、控えられている。
 - `accounts` か `identities` が壊れていて失敗したら、`backup-journal` で記録だけを控え、4で `rebuild` を使う。
-- 直したい人の街が、いつ保存されたものかを見ておく。5でもう一度実行して比べる。時刻は日本時間。出てくる番号は、アカウントの番号の先頭だけ。
+- 直したい人の街が、いつ保存されたものかを見ておく。5でもう一度実行して比べる。時刻は日本時間。出てくる番号は、アカウントの番号の先頭だけ。表示は新しい順に20件まで。対象が出ないときは、`LIMIT 20` を消して全員を出す。番号が分かったら、`GROUP BY` の前に `WHERE substr(account_id, 1, 8) = '番号'` を足し、5でも同じ命令を使う（保存が増減しても、必ずその人が出る）。
 
   ```nu
   npx wrangler d1 execute easy-cities-dev --env dev --remote --command "SELECT substr(account_id, 1, 8) AS account, max(generation) AS latest, datetime(max(saved_at), 'unixepoch', '+9 hours') AS saved FROM saves GROUP BY account_id ORDER BY max(saved_at) DESC LIMIT 20"
