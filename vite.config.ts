@@ -38,6 +38,8 @@ export default defineConfig({
     target: "esnext",
     reportCompressedSize: false,
     rollupOptions: {
+      // 案内ページは /about のように、拡張子なしで開ける。
+      input: ["index.html", "about.html", "privacy.html", "terms.html"],
       output: {
         // ゲームだけの更新では Three.js のキャッシュを再利用する。
         advancedChunks: {

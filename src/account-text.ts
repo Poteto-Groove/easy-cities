@@ -127,6 +127,12 @@ export const OUTCOME_TEXT: Record<
   failed: (name) => `${name} で確認できませんでした。時間をおいて、もう一度お試しください。`,
 };
 
+const page = (path: string, name: string) =>
+  `<a href="/${path}" target="_blank" rel="noopener">${name}</a>`;
+export const TERMS = page("terms", "利用規約");
+export const PRIVACY = page("privacy", "プライバシーポリシー");
+export const ABOUT = page("about", "ゲームの紹介");
+
 export const NO_RECOVERY =
   "このログイン先を使えなくなると、クラウドの街を取り戻せません。運営も復旧できません。";
 

@@ -31,6 +31,7 @@ import { monthText } from "./inventory-view";
 import { type Pinch, trackFingers } from "./pinch";
 import { nearPress } from "./press";
 import { guardTab, type Away } from "./tab-guard";
+import { ABOUT, PRIVACY, TERMS } from "./account-text";
 import { createAccountUi } from "./account-ui";
 import { createApi, takeLanding } from "./cloud-api";
 import { canPack } from "./cloud-save";
@@ -453,6 +454,7 @@ function menu() {
  <button id="updates">アップデート情報${bulletin.unread ? '<span class="new-tag">NEW</span>' : ""}</button>
  <button id="credits">クレジット・ライセンス</button>
  </div>
+ <p class="site-links">${ABOUT} ${TERMS} ${PRIVACY}</p>
  <small>Easy Cities 3D　·　Poteto-Groove Team</small>`,
   );
   account.bindMenu();

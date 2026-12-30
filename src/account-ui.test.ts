@@ -195,7 +195,7 @@ describe("ログインと登録", () => {
     expect(view.error()).toContain("前の街を守るため");
   });
 
-  test("復旧できないことを確かめるまで登録できず、開いただけでは何も送らない", async () => {
+  test("復旧できないことを確かめ、規約に同意するまで登録できず、開いただけでは何も送らない", async () => {
     const world = new World();
     const line = world.device();
     const pending = await line.visit("new");
@@ -208,6 +208,9 @@ describe("ログインと登録", () => {
     expect(() => view.press("register")).toThrow("無効");
     expect(line.calls).toEqual([]);
     view.check("agree");
+    // 規約への同意と、両方が要る。
+    expect(() => view.press("register")).toThrow("無効");
+    view.check("terms");
     view.check("agree", false);
     expect(() => view.press("register")).toThrow("無効");
     view.check("agree");
@@ -231,6 +234,7 @@ describe("ログインと登録", () => {
     line.reply = refuse(status, reason);
     const view = screen(world, line);
     await view.start({ outcome: "register", provider: "google", pending: "0".repeat(64) });
+    view.check("terms");
     view.check("agree");
     await view.click("register");
     expect(view.title()).toBe(title);
