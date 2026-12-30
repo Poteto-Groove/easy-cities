@@ -28,7 +28,7 @@ npx wrangler d1 execute easy-cities-dev --env dev --remote --command "SELECT id,
 | 弱点の悪用 | `exploit` | 弱点を悪用した |
 | 法律違反 | `law` | 法律に反する使い方をした |
 
-`アカウントの番号` を2か所とも置き換える。前の文で、新しいログインも今のログインも使えなくなる。後の文は、残ったログインの記録を消す。途中で失敗したら、同じ命令をもう一度実行する。その瞬間に処理していた保存1回だけは、通ることがある。
+`アカウントの番号` を2か所とも置き換える。前の文で、新しいログインも今のログインも使えなくなる。後の文は、残ったログインの記録を消す。途中で失敗したら、同じ命令をもう一度実行する。その瞬間にすでに受け付けていた操作（保存、街の削除、ログイン先の変更、退会）は、通ることがある。
 
 ```nu
 npx wrangler d1 execute easy-cities-dev --env dev --remote --command "UPDATE accounts SET suspended = 'load' WHERE id = 'アカウントの番号'; DELETE FROM sessions WHERE account_id = 'アカウントの番号'"
