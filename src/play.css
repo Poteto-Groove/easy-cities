@@ -868,3 +868,32 @@ dialog a {
 .site-links a {
   padding-block: 6px;
 }
+/* Google の決まり（https://developers.google.com/identity/branding-guidelines）に合わせ、ほかも同じ大きさにする。 */
+.account .providers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.account .providers button {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid #747775;
+  border-radius: 4px;
+  background: #fff;
+  color: #1f1f1f;
+  font-weight: 500;
+  line-height: 20px;
+}
+.account .providers button:hover {
+  background: #f2f2f2;
+}
+#go-google::before {
+  content: "";
+  width: 20px;
+  height: 20px;
+  background: url("./assets/google-g.png") center / 20px;
+}
