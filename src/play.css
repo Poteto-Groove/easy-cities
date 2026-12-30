@@ -857,3 +857,14 @@ hr {
     display: none;
   }
 }
+.site-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+}
+dialog a {
+  color: var(--mint);
+}
+.site-links a {
+  padding-block: 6px;
+}

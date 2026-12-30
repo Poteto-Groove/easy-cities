@@ -6,9 +6,11 @@ import {
   deviceText,
   NO_RECOVERY,
   OUTCOME_TEXT,
+  PRIVACY,
   reasonText,
   statusText,
   swapText,
+  TERMS,
   timeText,
 } from "./account-text";
 import {
@@ -160,8 +162,9 @@ export function createAccountUi(host: Host) {
       "ログイン",
       `${note && `<p class="account-alert">${note}</p>`}
       <p>ログインすると、ほかの端末でも同じ街の続きを遊べます。ログインしなくても、今と同じように遊べます。</p>
-      ${providerButtons(PROVIDERS, (name) => `${name} でログイン`)}
-      <small>預かるのは、各サービスの利用者 ID と、街のデータだけです。メールアドレスと名前は保存しません。</small>`,
+      <p>各サービスから受け取って保存するのは、利用者 ID だけです。名前とメールアドレスは保存しません。先に${TERMS}と${PRIVACY}をお読みください。</p>
+      <p><strong>16歳未満の方は、保護者の同意をもらってから、ボタンを押してください。</strong></p>
+      ${providerButtons(PROVIDERS, (name) => `${name} でログイン`)}`,
     );
     bindProviders(PROVIDERS, "login");
   }
@@ -175,14 +178,16 @@ export function createAccountUi(host: Host) {
       `<p>${name} でのログインは初めてです。登録すると、街をクラウドに保存し、ほかの端末でも続きを遊べます。</p>
       <p class="account-alert">${NO_RECOVERY}登録した後に、2つ目のログイン先を追加できます。都市メニューの「ファイルに保存」も備えになります。</p>
       ${check("agree", "復旧できないことを確かめました")}
+      ${check("terms", `${TERMS}と${PRIVACY}に同意します。16歳未満の場合は、保護者の同意ももらいました`)}
       <p><button id="register" class="main" disabled>登録する</button> <button id="cancel">やめる</button></p>
       <h3>登録したことがある場合</h3>
       <p>前に使ったログイン先で入ると、クラウドの街の続きを遊べます。</p>
       ${providerButtons(others, (other) => `${other} でログイン`)}
-      <small>預かるのは、${name} の利用者 ID と、街のデータだけです。</small>`,
+      <small>${name} から受け取って保存するのは、利用者 ID だけです。</small>`,
     );
     const button = el("register") as HTMLButtonElement;
-    el("agree").onchange = () => (button.disabled = !checked("agree"));
+    const ready = () => void (button.disabled = !checked("agree") || !checked("terms"));
+    for (const id of ["agree", "terms"]) el(id).onchange = ready;
     el("cancel").onclick = host.closeModal;
     bindProviders(others, "login");
     button.onclick = () =>
@@ -201,6 +206,8 @@ export function createAccountUi(host: Host) {
         (result) => {
           if (result.ok) return second(provider);
           if (result.reason === "pending-invalid") return login(reasonText(result.reason));
+          // 送っている間に、同意を外していることがある。
+          ready();
           error(
             result.reason === "unavailable"
               ? "登録できたかを確かめられませんでした。通信を確かめて、もう一度ログインしてください。"
