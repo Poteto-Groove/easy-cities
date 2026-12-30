@@ -18,6 +18,7 @@ import {
   SESSION_SECONDS,
   type Store,
   type Summary,
+  type Suspension,
 } from "./store.ts";
 
 export interface Deps {
@@ -75,7 +76,8 @@ type Outcome =
   | "verify-required"
   | "not-linked"
   | "in-use"
-  | "already-linked";
+  | "already-linked"
+  | `suspended-${Suspension}`;
 
 const encoder = new TextEncoder();
 const COOKIE = {
@@ -310,6 +312,8 @@ async function finishLogin(c: Ctx, provider: Provider, subject: string): Promise
     startSession(c, token);
     return back(c, "logged-in", provider);
   }
+  const reason = await store.suspension(provider, subject);
+  if (reason) return back(c, `suspended-${reason}`, provider);
   const current = await currentSession(c);
   const pending = {
     purpose: "register",

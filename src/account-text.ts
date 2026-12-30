@@ -110,6 +110,9 @@ export function swapText(fault: SwapFault): string {
   }
 }
 
+const suspendedText = (reason: string) => () =>
+  `利用規約を守っていただけなかったため、このアカウントのログインを止めています。理由：${reason}。ログインしなくても、この端末の街で今と同じように遊べます。納得できないときや、クラウドの情報の削除を求めるときは、${CONTACT} にご連絡ください。`;
+
 /** ログインから戻ったときに伝えること。確認画面を開くものは含まない。 */
 export const OUTCOME_TEXT: Record<
   Exclude<Outcome, "register" | "link" | "logged-in" | "verified">,
@@ -122,6 +125,11 @@ export const OUTCOME_TEXT: Record<
     `確認に使った ${name} は、今のアカウントのログイン先ではありません。登録済みのログイン先を選んでください。`,
   "in-use": (name) => `この ${name} は、別のアカウントで使われているため、追加できません。`,
   "already-linked": (name) => `${name} は登録済みです。同じサービスを2つは追加できません。`,
+  // 利用規約の4章に合わせる。
+  "suspended-account": suspendedText("他人のアカウントや街を使った、または使おうとした"),
+  "suspended-load": suspendedText("サーバーに大きな負担をかけた、または決められた制限を避けた"),
+  "suspended-exploit": suspendedText("弱点を悪用した"),
+  "suspended-law": suspendedText("法律に反する使い方をした"),
   cancelled: (name) => `${name} での確認をやめました。もう一度お試しください。`,
   expired: () => "確認の期限が切れました。もう一度お試しください。",
   failed: (name) => `${name} で確認できませんでした。時間をおいて、もう一度お試しください。`,

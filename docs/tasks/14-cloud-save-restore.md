@@ -54,6 +54,12 @@ npx wrangler d1 time-travel restore easy-cities-dev --env dev --timestamp "2027-
 
 確認の質問には印だけが出て、時刻は出ない。打った命令のデータベースの名前と時刻を、声に出して確かめてから答える。
 
+戻した後に、表の形を今のコードに合わせる。戻した時点より後に列を足していると、ここで足さなければ4が失敗する。足すものがなければ、何も起きない。
+
+```nu
+npx wrangler d1 migrations apply easy-cities-dev --env dev --remote
+```
+
 ## 4. 人と記録を、控えた内容にする
 
 ```nu
@@ -68,6 +74,7 @@ npm run recover -- restore --env dev --database easy-cities-dev --file $backup -
 - [ ] `rebuild` では、最初の実行で「やり直す記録」が0件ではなかった。0件なら、復元が効いていないか、復元した時点より後に登録や解除がなかったかを確かめるまで再開しない。
 - [ ] `accounts` と `identities` が、2で控えた件数と同じ（`rebuild` では比べられない）。
 - [ ] `sessions` と `pending` が0件。
+- [ ] `rebuild` では、[ログインを止めた人](14-cloud-save-suspend.md#復元したとき)の停止と解除を、書き留めた内容に合わせた。
 - [ ] `saves` が、復元した時点の数として不自然でない。
 - [ ] 「最新の街の保存時刻」が、戻したい時点から離れすぎていない。行数が同じでも、街だけが古いことがある。古すぎたら、問題が起きる前の範囲でより遅い時刻を選び、3と4をやり直す。問題が起きた後の時刻なら、より早い時刻でやり直す。
 - [ ] 直したい人の街が、2の命令で見て、残したい保存に戻っている。全体の最新の時刻だけでは分からない。
@@ -93,7 +100,7 @@ rm $backup
 
 **`backup` で控えたときだけ使える。** `backup-journal` しか取れなかったときの元の状態は、`accounts` か `identities` が壊れている。そこへ戻して `rebuild` しても直らないので、別の時点への復元をやり直す。
 
-復元をやめるときは、API を止めたまま、2で書き留めた印に戻す。その後、4から続ける。古いログインが戻ったままになるため、4を省かない。
+復元をやめるときは、API を止めたまま、2で書き留めた印に戻す。その後、3の `migrations apply` と4を行う。古いログインが戻ったままになるため、4を省かない。
 
 ```nu
 npx wrangler d1 time-travel restore easy-cities-dev --env dev --bookmark "書き留めた印"

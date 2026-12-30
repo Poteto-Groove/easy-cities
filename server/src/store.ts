@@ -74,6 +74,9 @@ export interface Me {
   save: Summary | null;
 }
 
+/** ログインを止めた理由（migrations/0002_suspended.sql）。 */
+export type Suspension = "account" | "load" | "exploit" | "law";
+
 export interface Pending {
   purpose: "register" | "link";
   provider: Provider;
@@ -99,7 +102,10 @@ export interface JournalRow {
 
 /** 復元の前に控えるもの（仕様6章）。 */
 export interface Backup {
-  accounts: Record<"id" | "created_at" | "generation" | "sync_day" | "sync_count", Value>[];
+  accounts: Record<
+    "id" | "created_at" | "generation" | "sync_day" | "sync_count" | "suspended",
+    Value
+  >[];
   identities: Record<"provider" | "subject" | "account_id" | "linked_at", Value>[];
   journal: JournalRow[];
 }
@@ -169,12 +175,13 @@ export class Store {
 
   // ---- ログイン ----
 
+  /** 止められた人のセッションは、行が残っていても使えない。 */
   async session(hash: string, now: number): Promise<Session | undefined> {
     return this.#first<Session>(
       `SELECT s.token_hash AS hash, s.account_id AS accountId, a.tag AS tag,
               s.used_at AS usedAt, s.verified_at AS verifiedAt
        FROM sessions s JOIN accounts a ON a.id = s.account_id
-       WHERE s.token_hash = ?1 AND s.used_at > ?2 AND s.created_at > ?3`,
+       WHERE s.token_hash = ?1 AND s.used_at > ?2 AND s.created_at > ?3 AND a.suspended IS NULL`,
       hash,
       now - SESSION_IDLE_SECONDS,
       now - SESSION_SECONDS,
@@ -192,7 +199,7 @@ export class Store {
     ).all();
   }
 
-  /** 登録済みならログインさせ、このブラウザの前のセッションと確認待ちを消す。未登録なら何も変えない。 */
+  /** 登録済みならログインさせ、このブラウザの前のセッションと確認待ちを消す。未登録か、止められていれば何も変えない。 */
   async login(
     login: { provider: Provider; subject: string; newHash: string },
     old: { sessionHash: string | null; pendingHash: string | null },
@@ -202,7 +209,8 @@ export class Store {
     const [inserted] = await this.#db.batch([
       this.#sql(
         `INSERT INTO sessions (token_hash, account_id, created_at, used_at, verified_at)
-         SELECT ?1, account_id, ?4, ?4, ?4 FROM identities WHERE provider = ?2 AND subject = ?3`,
+         SELECT ?1, i.account_id, ?4, ?4, ?4 FROM identities i JOIN accounts a ON a.id = i.account_id
+         WHERE i.provider = ?2 AND i.subject = ?3 AND a.suspended IS NULL`,
         login.newHash,
         login.provider,
         login.subject,
@@ -222,6 +230,17 @@ export class Store {
     return inserted.meta.changes > 0;
   }
 
+  /** ログインを止められていれば、その理由。止める手順は docs/tasks/14-cloud-save-suspend.md。 */
+  async suspension(provider: Provider, subject: string): Promise<Suspension | null> {
+    const row = await this.#first<{ suspended: Suspension | null }>(
+      `SELECT a.suspended FROM identities i JOIN accounts a ON a.id = i.account_id
+       WHERE i.provider = ?1 AND i.subject = ?2`,
+      provider,
+      subject,
+    );
+    return row?.suspended ?? null;
+  }
+
   /**
    * 今のアカウントに登録済みのログイン先で確認できたときだけ、確認済みの新しいセッションに替える。
    * 前のトークンが盗まれていても、確認した後は使えない。待っていた追加は引き継ぐ。
@@ -238,7 +257,8 @@ export class Store {
       this.#sql(
         `INSERT INTO sessions (token_hash, account_id, created_at, used_at, verified_at)
          SELECT ?2, account_id, ?5, ?5, ?5 FROM sessions WHERE token_hash = ?1
-         AND account_id = (SELECT account_id FROM identities WHERE provider = ?3 AND subject = ?4)`,
+         AND account_id = (SELECT i.account_id FROM identities i JOIN accounts a ON a.id = i.account_id
+                           WHERE i.provider = ?3 AND i.subject = ?4 AND a.suspended IS NULL)`,
         sessionHash,
         newHash,
         provider,
@@ -662,7 +682,9 @@ export class Store {
 
   async backup(): Promise<Backup> {
     const [accounts, identities, journal] = await this.#db.batch<Record<string, unknown>>([
-      this.#db.prepare("SELECT id, created_at, generation, sync_day, sync_count FROM accounts"),
+      this.#db.prepare(
+        "SELECT id, created_at, generation, sync_day, sync_count, suspended FROM accounts",
+      ),
       this.#db.prepare("SELECT provider, subject, account_id, linked_at FROM identities"),
       this.#db.prepare(JOURNAL),
     ]);
@@ -686,11 +708,12 @@ export class Store {
       this.#sql("DELETE FROM accounts WHERE id NOT IN (SELECT value FROM json_each(?1))", ids),
       ...chunks(backup.accounts).map((rows) =>
         this.#sql(
-          `INSERT INTO accounts (id, tag, created_at, generation, sync_day, sync_count)
+          `INSERT INTO accounts (id, tag, created_at, generation, sync_day, sync_count, suspended)
            SELECT value ->> 'id', '', value ->> 'created_at', value ->> 'generation',
-                  value ->> 'sync_day', value ->> 'sync_count' FROM json_each(?1) WHERE true
+                  value ->> 'sync_day', value ->> 'sync_count', value ->> 'suspended' FROM json_each(?1) WHERE true
            ON CONFLICT (id) DO UPDATE SET created_at = excluded.created_at, generation = excluded.generation,
-             sync_day = excluded.sync_day, sync_count = excluded.sync_count`,
+             sync_day = excluded.sync_day, sync_count = excluded.sync_count,
+             suspended = excluded.suspended`,
           rows,
         ),
       ),

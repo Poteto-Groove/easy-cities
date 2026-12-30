@@ -38,7 +38,7 @@ flowchart LR
 
 | 表 | 列 | 用途 |
 | --- | --- | --- |
-| `accounts` | `id`、`tag`、`created_at`、`generation`、`sync_day`、`sync_count` | `generation` はセーブの世代。更新と削除のたびに1増やし、戻さない。`tag` は画面に渡す、意味を持たない乱数（5章の取り違え防止）。後の2つは1日の同期回数（7章） |
+| `accounts` | `id`、`tag`、`created_at`、`generation`、`sync_day`、`sync_count`、`suspended` | `generation` はセーブの世代。更新と削除のたびに1増やし、戻さない。`tag` は画面に渡す、意味を持たない乱数（5章の取り違え防止）。`sync_day` と `sync_count` は1日の同期回数（7章）。`suspended` は[ログインを止めた理由](14-cloud-save-suspend.md)で、止めていなければ空 |
 | `identities` | `provider`、`subject`、`account_id`、`linked_at` | 主キーは `provider` と `subject`。`account_id` と `provider` の組も重複させず、1人が同じサービスを2つは登録できないようにする |
 | `sessions` | `token_hash`、`account_id`、`created_at`、`used_at`、`verified_at` | トークンの SHA-256 だけを持つ。`verified_at` は最後に本人確認した時刻 |
 | `pending` | `token_hash`、`purpose`、`provider`、`subject`、`session_hash`、`expires_at` | 本人確認が済み、登録か追加の同意を待つ間の情報。10分で切れ、1回だけ使える |
@@ -149,6 +149,7 @@ Google の公式の説明には、`openid` に `profile` か `email` を添え�
 | `signed-out` | ログインしていない | ログインを案内する |
 | `not-linked` | 確認に使ったログイン先が、今のアカウントのものではない | 登録済みのログイン先を選んでもらう |
 | `in-use`、`already-linked` | 別のアカウントで使用中、同じサービスを登録済み | 追加できないことを伝える |
+| `suspended-account`、`suspended-load`、`suspended-exploit`、`suspended-law` | 規約を守らないため、運営がログインを止めている | 理由と問い合わせ先を伝える |
 | `cancelled`、`expired`、`failed` | 認証をやめた、期限切れか照合できない、通信などの失敗 | やり直せることを伝える |
 
 - 始めるときは `GET /api/login/:provider` に `?purpose=login`（省略時）、`verify`、`link` を付けて移動する。
