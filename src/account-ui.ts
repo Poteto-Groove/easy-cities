@@ -183,11 +183,11 @@ export function createAccountUi(host: Host) {
       <h3>登録したことがある場合</h3>
       <p>前に使ったログイン先で入ると、クラウドの街の続きを遊べます。</p>
       ${providerButtons(others, (other) => `${other} でログイン`)}
-      <small>預かるのは、${name} の利用者 ID と、街のデータだけです。</small>`,
+      <small>${name} から受け取って保存するのは、利用者 ID だけです。</small>`,
     );
     const button = el("register") as HTMLButtonElement;
-    for (const id of ["agree", "terms"])
-      el(id).onchange = () => (button.disabled = !checked("agree") || !checked("terms"));
+    const ready = () => void (button.disabled = !checked("agree") || !checked("terms"));
+    for (const id of ["agree", "terms"]) el(id).onchange = ready;
     el("cancel").onclick = host.closeModal;
     bindProviders(others, "login");
     button.onclick = () =>
@@ -206,6 +206,8 @@ export function createAccountUi(host: Host) {
         (result) => {
           if (result.ok) return second(provider);
           if (result.reason === "pending-invalid") return login(reasonText(result.reason));
+          // 送っている間に、同意を外していることがある。
+          ready();
           error(
             result.reason === "unavailable"
               ? "登録できたかを確かめられませんでした。通信を確かめて、もう一度ログインしてください。"

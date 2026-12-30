@@ -260,6 +260,25 @@ describe("ログインと登録", () => {
 });
 
 describe("アカウント", () => {
+  test("登録に失敗したとき、送っている間に同意を外していたら、押せないままにする", async () => {
+    const world = new World();
+    const line = world.device();
+    line.reply = refuse(500, "internal");
+    const view = screen(world, line);
+    await view.start({ outcome: "register", provider: "google", pending: "0".repeat(64) });
+    view.check("agree");
+    view.check("terms");
+    const sent = view.click("register");
+    view.check("terms", false);
+    await sent;
+    expect(view.error()).toContain("登録できたかを確かめられませんでした");
+    expect(() => view.press("register")).toThrow("無効");
+    view.check("terms");
+    line.take();
+    await view.click("register");
+    expect(line.take()).toEqual(["POST /account"]);
+  });
+
   test("端末への保存と、クラウドとの同期を分けて出し、進むと書き替わる", async () => {
     const { world, view } = await signedIn();
     await account(view);
