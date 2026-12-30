@@ -9,7 +9,7 @@
 > [!WARNING]
 > - 途中で失敗したら、API を止めたままにする。最後の確認が済むまで再開しない。
 > - 控えのファイルには利用者 ID が入る。管理者だけが読める場所に置き、終わったら消す。リポジトリの中には置けない。
-> - 下は検証環境の例。本番では `easy-cities-dev` を `easy-cities` に、`--env dev` を `--env=""` に替える。道具だけは `--env production` と書く。
+> - 下は検証環境の例。本番では `easy-cities-dev` を `easy-cities` に、`--env dev` を `--env=""` に替える。道具だけは `--env production` と書く。確認で開く `cities-dev.poteto.eat` も `cities.poteto.eat` に替える。検証環境が止まっていても、本番が止まったことにはならない。
 
 `server/` で、Nushell から実行する。**今配信しているのと同じコミット**を使い、先にルートで `npm run build` を済ませる（画面も一緒に配信されるため）。途中で確認を聞く命令があるので、1行ずつ貼って、終わってから次へ進む。
 
@@ -34,13 +34,19 @@ npm run recover -- backup --env dev --database easy-cities-dev --file $backup
 - 1つ目の印（ブックマーク）を書き留める。復元をやめて、元の状態に戻すときに使う。
 - アカウント、ログイン先、記録の件数が出れば、控えられている。
 - `accounts` か `identities` が壊れていて失敗したら、`backup-journal` で記録だけを控え、4で `rebuild` を使う。
+- 直したい人の街が、いつ保存されたものかを見ておく。5でもう一度実行して比べる。時刻は日本時間。出てくる番号は、アカウントの番号の先頭だけ。
+
+  ```nu
+  npx wrangler d1 execute easy-cities-dev --env dev --remote --command "SELECT substr(account_id, 1, 8) AS account, max(generation) AS latest, datetime(max(saved_at), 'unixepoch', '+9 hours') AS saved FROM saves GROUP BY account_id ORDER BY max(saved_at) DESC LIMIT 20"
+  ```
+
 - 記録も控えられなければ、最新のログイン先を確かめられない。ここで止めて、[仕様6章](14-cloud-save.md#6-消すとき)に沿って決める。
 
 ## 3. 戻す
 
 戻したい時点を、時差（日本は `+09:00`）を付けて書く。問題が起きる前の、できるだけ遅い時刻にする。
 
-**指定した時刻より前に戻ることがある。** 戻せるのは[分単位](https://developers.cloudflare.com/d1/reference/time-travel/)で、練習では 9:33:35 を指定すると、31秒前（9:33:04）の保存も入っていなかった。9:34:00 を指定しても同じ所に戻った。残したい保存があるなら、問題が起きる前の範囲で、その保存から1分以上あとの時刻を選ぶ。どこまで戻ったかは、5で確かめる。
+**指定した時刻より前に戻ることがある。** 戻せるのは[分単位](https://developers.cloudflare.com/d1/reference/time-travel/)で、練習では 9:33:35 を指定すると、31秒前（9:33:04）の保存も入っていなかった。9:34:00 を指定しても同じ所に戻った。残したい保存があるなら、問題が起きる前の範囲で、その保存から1分以上あとの、できるだけ遅い時刻を選ぶ。それでも入るとは限らないので、どこまで戻ったかを5で必ず確かめる。
 
 ```nu
 npx wrangler d1 time-travel restore easy-cities-dev --env dev --timestamp "2027-01-01T12:00:00+09:00"
@@ -64,6 +70,8 @@ npm run recover -- restore --env dev --database easy-cities-dev --file $backup -
 - [ ] `sessions` と `pending` が0件。
 - [ ] `saves` が、復元した時点の数として不自然でない。
 - [ ] 「最新の街の保存時刻」が、戻したい時点から離れすぎていない。行数が同じでも、街だけが古いことがある。古すぎたら、問題が起きる前の範囲でより遅い時刻を選び、3と4をやり直す。問題が起きた後の時刻なら、より早い時刻でやり直す。
+- [ ] 直したい人の街が、2の命令で見て、残したい保存に戻っている。全体の最新の時刻だけでは分からない。
+- [ ] 残したい保存と問題の間が短く、どの時刻を選んでも両方を満たせないときは、復元をやめて[元に戻す](#元に戻す)。`backup-journal` しか取れなかったときは元に戻せないので、問題が起きる前のいちばん遅い時点を選び、失われる街をお知らせで伝える。
 
 すべて済んだら、いつもの配信で API を再開する。
 
