@@ -175,12 +175,13 @@ export class Store {
 
   // ---- ログイン ----
 
+  /** 止められた人のセッションは、行が残っていても使えない。 */
   async session(hash: string, now: number): Promise<Session | undefined> {
     return this.#first<Session>(
       `SELECT s.token_hash AS hash, s.account_id AS accountId, a.tag AS tag,
               s.used_at AS usedAt, s.verified_at AS verifiedAt
        FROM sessions s JOIN accounts a ON a.id = s.account_id
-       WHERE s.token_hash = ?1 AND s.used_at > ?2 AND s.created_at > ?3`,
+       WHERE s.token_hash = ?1 AND s.used_at > ?2 AND s.created_at > ?3 AND a.suspended IS NULL`,
       hash,
       now - SESSION_IDLE_SECONDS,
       now - SESSION_SECONDS,
@@ -256,7 +257,8 @@ export class Store {
       this.#sql(
         `INSERT INTO sessions (token_hash, account_id, created_at, used_at, verified_at)
          SELECT ?2, account_id, ?5, ?5, ?5 FROM sessions WHERE token_hash = ?1
-         AND account_id = (SELECT account_id FROM identities WHERE provider = ?3 AND subject = ?4)`,
+         AND account_id = (SELECT i.account_id FROM identities i JOIN accounts a ON a.id = i.account_id
+                           WHERE i.provider = ?3 AND i.subject = ?4 AND a.suspended IS NULL)`,
         sessionHash,
         newHash,
         provider,

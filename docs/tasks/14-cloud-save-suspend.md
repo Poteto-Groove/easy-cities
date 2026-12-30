@@ -17,7 +17,7 @@
 npx wrangler d1 execute easy-cities-dev --env dev --remote --command "SELECT id, date(sync_day * 86400, 'unixepoch') AS day, sync_count, suspended FROM accounts ORDER BY sync_day DESC, sync_count DESC LIMIT 20"
 ```
 
-同じ人だと言える根拠がなければ止めない。アカウントの番号（`id`）、根拠、日付を、管理者だけが読める場所に書き留める。番号は公開の場所や会話に書かない。
+同じ人だと言える根拠がなければ止めない。アカウントの番号（`id`）、根拠、日付を、管理者だけが読める場所に書き留める。番号は公開の場所や会話に書かない。解除したときも、同じ場所に日付を書き足す（復元のときに使う）。
 
 ## 2. 止める
 
@@ -28,7 +28,7 @@ npx wrangler d1 execute easy-cities-dev --env dev --remote --command "SELECT id,
 | 弱点の悪用 | `exploit` | 弱点を悪用した |
 | 法律違反 | `law` | 法律に反する使い方をした |
 
-`アカウントの番号` を2か所とも置き換える。前の文で新しいログインを止め、後の文で今のログインを切る。
+`アカウントの番号` を2か所とも置き換える。前の文で、新しいログインも今のログインも使えなくなる。後の文は、残ったログインの記録を消す。途中で失敗したら、同じ命令をもう一度実行する。その瞬間に処理していた保存1回だけは、通ることがある。
 
 ```nu
 npx wrangler d1 execute easy-cities-dev --env dev --remote --command "UPDATE accounts SET suspended = 'load' WHERE id = 'アカウントの番号'; DELETE FROM sessions WHERE account_id = 'アカウントの番号'"
@@ -36,7 +36,7 @@ npx wrangler d1 execute easy-cities-dev --env dev --remote --command "UPDATE acc
 
 ## 3. 確かめる
 
-止めた人が1件だけ出て、`sessions` が0であること。何も出なければ、番号が違う。
+1件だけ出て、`suspended` が2で選んだ値、`sessions` が0であること。何も出なければ番号が違う。`suspended` が空か `sessions` が0でなければ、2をもう一度実行する。
 
 ```nu
 npx wrangler d1 execute easy-cities-dev --env dev --remote --command "SELECT suspended, (SELECT count(*) FROM sessions WHERE account_id = accounts.id) AS sessions FROM accounts WHERE id = 'アカウントの番号'"
@@ -52,4 +52,8 @@ npx wrangler d1 execute easy-cities-dev --env dev --remote --command "UPDATE acc
 
 ## 復元したとき
 
-[復元の手順](14-cloud-save-restore.md)の `restore` では、止めた状態も控えた内容に戻る。`rebuild` では復元した時点の状態に戻るので、API を再開する前に、書き留めた内容と比べて止め直す。
+[復元の手順](14-cloud-save-restore.md)の `restore` では、止めた状態も控えた内容に戻る。`rebuild` では復元した時点の状態に戻る。API を再開する前に、下で今止まっている人を出し、書き留めた内容と比べる。後から止めた人は止め直し、解除した人は解除し直す。
+
+```nu
+npx wrangler d1 execute easy-cities-dev --env dev --remote --command "SELECT id, suspended FROM accounts WHERE suspended IS NOT NULL"
+```

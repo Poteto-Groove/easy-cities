@@ -482,10 +482,14 @@ test("止めた人は、どのログイン先でも入れず、理由を受け�
   );
   // 手順書（docs/tasks/14-cloud-save-suspend.md）と同じ文。
   await world.rows("UPDATE accounts SET suspended = 'load' WHERE id = ?1", id);
-  await world.rows("DELETE FROM sessions WHERE account_id = ?1", id);
-
-  assert.equal((await browser.call("GET", "/api/me")).status, 401);
-  assert.equal((await browser.put(1, "more")).status, 401);
+  // セッションの行を消す前でも、消した後でも使えない。
+  for (const clear of [false, true]) {
+    if (clear) await world.rows("DELETE FROM sessions WHERE account_id = ?1", id);
+    assert.equal((await browser.call("GET", "/api/me")).status, 401);
+    assert.equal((await browser.put(1, "more")).status, 401);
+    assert.equal((await browser.call("DELETE", "/api/account")).status, 401);
+    assert.equal((await browser.visit("google", "1001", "verify")).account, "signed-out");
+  }
   for (const [provider, subject] of [
     ["google", "1001"],
     ["github", "2002"],
