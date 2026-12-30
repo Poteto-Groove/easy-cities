@@ -33,6 +33,6 @@ Discord の開発者ポリシーは自動では開けなかった。公開前に
 - [x] ゲームのメニューから、3つのページを開けるようにする。
 - [ ] Google の同意画面の設定に、紹介ページ、規約、ポリシーの URL を登録する。
 - [x] 規約を守らない人のログインを止める方法と、止めた理由の表示を決める。[手順](../tasks/14-cloud-save-suspend.md)。
-- [ ] Google のログインボタンを[表示の決まり](https://developers.google.com/identity/branding-guidelines)に合わせる。
+- [x] Google のログインボタンを[表示の決まり](https://developers.google.com/identity/branding-guidelines)に合わせる。ロゴは公式の配布物（signin-assets.zip、2026-12-31 取得）から切り出し、色と形は変えていない。文字だけは、Google Sans の代わりに端末の書体を使う。
 - [ ] 請求や問い合わせに、誰がどう答えるかを決める。メールを1年で消す手順（送信済み、ごみ箱を含む）も決める。
 - [ ] 制定日を入れる。

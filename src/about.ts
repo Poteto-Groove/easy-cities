@@ -51,7 +51,7 @@ export function showCredits(modal: Modal, back: () => void) {
     <p>GPL-3.0-only の条件に従って改変・再配布できます。このゲームは無保証です。</p>
     <a href="https://github.com/Poteto-Groove/easy-cities/tree/dev/easy-cities-3d" target="_blank" rel="noopener noreferrer">開発版のソースコードを見る ↗</a>
     <h3>ゲーム素材</h3>
-    <p>CC BY-NC-SA 4.0 と明記した独立素材は、作者の表示と同じ条件での共有を守り、非営利で利用できます。ロゴは対象外です。</p>
+    <p>CC BY-NC-SA 4.0 と明記した独立素材は、作者の表示と同じ条件での共有を守り、非営利で利用できます。ロゴは対象外です。ログインのボタンの「G」は Google LLC の商標です。</p>
     <h3>使用したソフトウェア</h3>
     <p>3D描画に Three.js、街のシミュレーションに Easy Cities 2D のコードを使用しています。</p>
     ${files.map(([label, path]) => `<details><summary>${label}</summary><pre data-file="${path}" tabindex="0"></pre></details>`).join("")}
