@@ -47,9 +47,15 @@ describe("ログインから戻った URL", () => {
       outcome: "logged-in",
       provider: "discord",
     });
+    expect(parseLanding("#account=suspended-load&provider=google")).toEqual({
+      outcome: "suspended-load",
+      provider: "google",
+    });
     for (const hash of [
       "",
       "#",
+      "#account=suspended-&provider=google",
+      "#account=suspended-other&provider=google",
       "#account=register&provider=google",
       `#account=register&provider=google&pending=${ID.toUpperCase()}`,
       `#account=register&provider=google&pending=${ID}0`,

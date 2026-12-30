@@ -469,6 +469,52 @@ test("ログアウトすると、セッションと確認待ちが消える", as
   assert.equal((await browser.call("GET", "/api/me")).status, 401);
 });
 
+test("止めた人は、どのログイン先でも入れず、理由を受け取る。街は残り、解除すると続きができる", async () => {
+  const world = await World.open();
+  const [browser, other] = [
+    await world.player("google", "1001"),
+    await world.player("google", "9"),
+  ];
+  await browser.link("github", "2002");
+  await browser.put(0, "city");
+  const [{ id }] = await world.rows<{ id: string }>(
+    "SELECT account_id AS id FROM identities WHERE subject = '1001'",
+  );
+  // 手順書（docs/tasks/14-cloud-save-suspend.md）と同じ文。
+  await world.rows("UPDATE accounts SET suspended = 'load' WHERE id = ?1", id);
+  await world.rows("DELETE FROM sessions WHERE account_id = ?1", id);
+
+  assert.equal((await browser.call("GET", "/api/me")).status, 401);
+  assert.equal((await browser.put(1, "more")).status, 401);
+  for (const [provider, subject] of [
+    ["google", "1001"],
+    ["github", "2002"],
+  ] as const) {
+    const fresh = world.browser();
+    assert.deepEqual(await fresh.visit(provider, subject), {
+      account: "suspended-load",
+      provider,
+      pending: null,
+    });
+    assert.equal(fresh.cookies.size, 0);
+  }
+  assert.equal(await world.count("pending"), 0);
+  // ほかの人は、止めた人のログイン先を自分に足せない。
+  assert.equal((await other.visit("github", "2002", "link")).account, "in-use");
+  assert.equal((await other.call("GET", "/api/me")).status, 200);
+
+  await world.rows("UPDATE accounts SET suspended = NULL WHERE id = ?1", id);
+  assert.equal((await browser.visit("google", "1001")).account, "logged-in");
+  await browser.open();
+  assert.equal(await (await browser.call("GET", "/api/save")).text(), "city");
+});
+
+test("決まった理由のほかでは止められない", async () => {
+  const world = await World.open();
+  await world.player("google", "1001");
+  await assert.rejects(world.rows("UPDATE accounts SET suspended = 'other'"), /CHECK/);
+});
+
 test("退会すると、その人の行がすべて消え、やり直しに要る記録だけが残る", async () => {
   const world = await World.open();
   const other = await world.player("discord", "2002");

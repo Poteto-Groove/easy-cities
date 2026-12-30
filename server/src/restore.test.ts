@@ -172,6 +172,27 @@ test("別々の時点への復元を重ねても、次の保存が成功する",
   assert.equal((await browser.put(generation, "fourth")).status, 200);
 });
 
+test("止めたログインは、復元しても止まったままで、解除した人は止まらない", async () => {
+  const world = await World.open();
+  await world.player("google", "1001");
+  await world.player("google", "1002");
+  const suspend = (subject: string, reason: string | null) =>
+    world.rows(
+      "UPDATE accounts SET suspended = ?2 WHERE id = (SELECT account_id FROM identities WHERE subject = ?1)",
+      subject,
+      reason,
+    );
+  await suspend("1002", "load");
+  const restoreDatabase = await snapshot(world);
+  await suspend("1001", "exploit");
+  await suspend("1002", null);
+  const backup = await world.store.backup();
+  await restoreDatabase();
+  await world.store.restore(backup, tags());
+  assert.equal(await world.store.suspension("google", "1001"), "exploit");
+  assert.equal(await world.store.suspension("google", "1002"), null);
+});
+
 test("消した後に送り直した街は、復元しても残る", async () => {
   const world = await World.open();
   const browser = await world.player("google", "1001");
@@ -191,7 +212,14 @@ test("消した後に送り直した街は、復元しても残る", async () =>
 
 test("ログイン先のないアカウントがあれば、数を返して知らせる", async () => {
   const store = new Store(await openDatabase());
-  const account = { id: "a", created_at: 1, generation: 0, sync_day: 0, sync_count: 0 };
+  const account = {
+    id: "a",
+    created_at: 1,
+    generation: 0,
+    sync_day: 0,
+    sync_count: 0,
+    suspended: null,
+  };
   assert.equal(
     await store.restore({ accounts: [account], identities: [], journal: [] }, tags()),
     1,
@@ -202,7 +230,14 @@ test("1000件を超えるアカウントも復元できる", async () => {
   const store = new Store(await openDatabase());
   const ids = Array.from({ length: 2500 }, (_, i) => `account-${i}`);
   const backup: Backup = {
-    accounts: ids.map((id) => ({ id, created_at: 1, generation: 3, sync_day: 0, sync_count: 0 })),
+    accounts: ids.map((id) => ({
+      id,
+      created_at: 1,
+      generation: 3,
+      sync_day: 0,
+      sync_count: 0,
+      suspended: null,
+    })),
     identities: ids.map((id) => ({
       provider: "google",
       subject: id,

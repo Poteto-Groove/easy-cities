@@ -247,6 +247,10 @@ describe("ログインと登録", () => {
     ["expired", "確認の期限が切れました"],
     ["failed", "Google で確認できませんでした"],
     ["signed-out", "ログインしていないか、期限が切れています"],
+    ["suspended-account", "理由：他人のアカウントや街を使った"],
+    ["suspended-load", "理由：サーバーに大きな負担をかけた"],
+    ["suspended-exploit", "理由：弱点を悪用した"],
+    ["suspended-law", "理由：法律に反する使い方をした"],
   ] as const)("ログインできずに戻ったら（%s）、理由を示し、やり直せる", async (outcome, text) => {
     const world = new World();
     const line = world.device();
