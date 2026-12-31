@@ -89,7 +89,7 @@ npx wrangler deploy --env=""
    "routes": [{ "pattern": "cities.poteto.eat", "custom_domain": true }],
    ```
 
-2. `npx wrangler deploy --env dev` で、検証環境だけに配信する。`env.dev` の `"routes": []` があるので、本番のドメインには触れない。出力に `cities.poteto.eat` が出ないことを確かめる。
+2. ルートで `npm run build` を行ってから、`npx wrangler deploy --env dev` で検証環境だけに配信する。やり直すときも、必ずビルドから行う。`env.dev` の `"routes": []` があるので、本番のドメインには触れない。出力に `cities.poteto.eat` が出ないことを確かめる。
 3. [仕様9章の受入確認](14-cloud-save.md)と、[公開までの確認手順](../PUBLISHING.md#公開までの確認手順案)を最後まで行う。直すことがあれば、直したコミットで2からやり直す。
 
 - [ ] 配布物に、未採用のモデルや秘密の値がなく、ライセンスの3つのファイルがある。
