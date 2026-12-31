@@ -48,7 +48,7 @@ Google の同意画面には、トップページ `https://cities.poteto.eat/abo
 npx wrangler d1 create easy-cities --location apac --update-config=false --env=""
 ```
 
-- 出てきた ID を `wrangler.jsonc` の上の階層の `database_id` に入れ、コミットする。ID は秘密ではない。**このコミットを、下の「最後の確認」と公開に使う。**
+- 出てきた ID を `wrangler.jsonc` の上の階層の `database_id` に入れ、コミットする。ID は秘密ではない。
 - 作られた地域を確かめ、[ポリシー](../../privacy.html)の「アジア太平洋」の説明と違えば、公開の前に直す。
 
 ```nu
@@ -81,27 +81,31 @@ npx wrangler deploy --env=""
 
 ### 最後の確認
 
-本番に配信したものと同じコミットを検証環境に配信し、[公開までの確認手順](../PUBLISHING.md#公開までの確認手順案)を最後まで行う。直すことがあれば、直したコミットで、両方の配信からやり直す。
+**公開用のコミット**を作り、それを検証環境に配信して確かめる。公開には、確かめたコミットをそのまま使う。
+
+1. 新しいブランチで、`wrangler.jsonc` の上の階層に次を足してコミットする。**公開が終わるまで統合しない。** このコミットを `--env=""` で配信すると公開されるため。
+
+   ```jsonc
+   "routes": [{ "pattern": "cities.poteto.eat", "custom_domain": true }],
+   ```
+
+2. `npx wrangler deploy --env dev` で、検証環境だけに配信する。`env.dev` の `"routes": []` があるので、本番のドメインには触れない。出力に `cities.poteto.eat` が出ないことを確かめる。
+3. [仕様9章の受入確認](14-cloud-save.md)と、[公開までの確認手順](../PUBLISHING.md#公開までの確認手順案)を最後まで行う。直すことがあれば、直したコミットで2からやり直す。
 
 - [ ] 配布物に、未採用のモデルや秘密の値がなく、ライセンスの3つのファイルがある。
 - [ ] ポリシーの内容が、実際に集める情報、期限、消し方と合っている。
 - [ ] ログイン、同期、退会、スマートフォンでの操作ができる。
 - [ ] 検証環境で、API の停止と、版を指定した `rollback` を試した。
-- [ ] 確かめたコミットと、本番の版の ID を書き留めた（`npx wrangler deployments list --env=""`）。
+- [ ] 確かめた公開用のコミットと、本番の今の版の ID を書き留めた（`npx wrangler deployments list --env=""`）。
 
 ## 4. 公開する
 
 **ここから先は、別にユーザーの承認を得る。** 平日の、すぐに直せる時間に行う。
 
 1. 下の[回数の制限](#回数の制限)を作る。
-2. 本番に配信したコミットが、確かめたコミットと同じことを確かめる。
+2. 手元のコミットが、確かめた公開用のコミットと同じで、未コミットの変更がないことを確かめる。
 3. `cities.poteto.eat` に DNS の行がないことを確かめる。
-4. `wrangler.jsonc` の上の階層に、次だけを足してコミットし、`npx wrangler deploy --env=""` を行う。**この時点で公開される。**
-
-   ```jsonc
-   "routes": [{ "pattern": "cities.poteto.eat", "custom_domain": true }],
-   ```
-
+4. 公開用のコミットで `npm run build` を行い、`npx wrangler deploy --env=""` を行う。**この時点で公開される。** 終わったら、公開用のブランチを統合する。
 5. 証明書ができるまで、数分待つ。公開した版の ID も書き留める。
 
 ### 回数の制限
