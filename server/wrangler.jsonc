@@ -53,6 +53,9 @@
     // 検証環境。Worker の名前は easy-cities-dev になる。コマンドには必ず `--env dev` を付ける。
     // workers_dev、preview_urls、assets、triggers、observability は上の値を引き継ぐ。D1、vars、secrets は引き継がれない。
     "dev": {
+      // 本番の routes を引き継がせない。引き継ぐと、検証環境の配信で本番のドメインが付け替わる。
+      // cities-dev.poteto.eat は、ダッシュボードなどでつないだまま残る。
+      "routes": [],
       "d1_databases": [
         {
           "binding": "DB",
